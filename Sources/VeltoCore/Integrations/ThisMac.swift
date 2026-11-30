@@ -55,7 +55,7 @@ public struct ThisMac: Integration {
     public static func cpuCheck(_ percent: Double?, settings: MetricSetting) -> Check {
         guard let percent else { return Check(id: "mac.cpu", name: "CPU", display: "no data", state: .unknown) }
         return Check(id: "mac.cpu", name: "CPU", value: percent, display: "\(Int(percent.rounded())) %",
-                     state: settings.state(percent, badWhen: .above))
+                     state: settings.state(percent, badWhen: .above), gauge: gauge(percent))
     }
 
     /// `kern.memorystatus_vm_pressure_level`: 1 normal, 2 warning, 4 critical.
@@ -85,7 +85,7 @@ public struct ThisMac: Integration {
         let percent = Double(available) / Double(total) * 100
         return Check(id: "mac.disk", name: "Disk free", value: percent,
                      display: "\(PinnedQuery.Unit.bytes.format(Double(available))) · \(Int(percent.rounded())) %",
-                     state: settings.state(percent, badWhen: .below))
+                     state: settings.state(percent, badWhen: .below), gauge: gauge(percent))
     }
 
     /// Low charge only counts on battery power. A battery macOS rates "Poor" warns on its own.
@@ -98,8 +98,11 @@ public struct ThisMac: Integration {
         }
         let power = onBattery ? "on battery" : charging ? "charging" : "on power"
         return Check(id: "mac.battery", name: "Battery", value: charge, display: "\(Int(charge.rounded())) % · \(power)",
-                     state: state, message: message)
+                     state: state, message: message, gauge: gauge(charge))
     }
+
+    /// A percentage as a 0–1 bar fill.
+    static func gauge(_ percent: Double) -> Double { min(1, max(0, percent / 100)) }
 
     public enum Ranking: Sendable { case cpu, memory }
 

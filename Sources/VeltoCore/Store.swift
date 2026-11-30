@@ -14,6 +14,12 @@ public enum Store {
     public static var snapshotURL: URL { directory.appendingPathComponent("snapshot.json") }
     public static var historyURL: URL { directory.appendingPathComponent("history.jsonl") }
     public static var stateURL: URL { directory.appendingPathComponent("state.json") }
+    /// Claude plan limits, written by `velto statusline` and read by the Claude plan source.
+    public static var claudeUsageURL: URL { directory.appendingPathComponent("claude-usage.json") }
+    /// What Velto wrote to `statusLine` in Claude Code's settings, and what was there before.
+    public static var claudeStatusLineURL: URL { directory.appendingPathComponent("claude-statusline.json") }
+    /// A copy of `~/.claude/settings.json` from before Velto first changed it.
+    public static var claudeSettingsBackupURL: URL { directory.appendingPathComponent("claude-settings.backup.json") }
     public static var pulseConfigURL: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/pulse/config.toml") }
 
     public static func loadConfig() throws -> Config? {

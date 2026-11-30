@@ -466,15 +466,22 @@ private struct MenuBarCard: View {
                 .padding(.horizontal, 14)
                 .padding(.top, 8)
 
+                // The real panel, minus its utility rows: header and sources are what the preview is for.
                 MenuView(monitor: monitor, router: router,
-                         actions: MenuActions(refresh: { monitor.refresh() }, settings: { _ in }, open: { _ in }, quit: {}))
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.12)))
+                         actions: MenuActions(refresh: { monitor.refresh() }, settings: { _ in }, open: { _ in }, quit: {}),
+                         isPreview: true)
+                    .padding(MenuPanel<EmptyView>.padding)
+                    .background(PanelBackground(cornerRadius: 22, blending: .withinWindow))
+                    .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.white.opacity(0.1)))
+                    .shadow(color: .black.opacity(0.3), radius: 14, y: 8)
                     .scaleEffect(0.82, anchor: .topTrailing)
-                    .padding(.trailing, 18)
+                    .padding(.trailing, 14)
             }
         }
-        .frame(width: 400, height: 260, alignment: .top)
+        // Grows with the sources up to a cap; past it the panel runs off the card's edge, as a menu would.
+        .frame(width: 400, alignment: .top)
+        .frame(minHeight: 240, maxHeight: 320, alignment: .top)
+        .clipped()
     }
 }
 
@@ -688,7 +695,8 @@ private struct AlertsPage: View {
         AlertListRow(alert: alert, now: now, config: monitor.config.sources.first { $0.id == source.id }, link: link(for: source.id),
                      dimmed: source.isOffline || source.isPaused, open: open,
                      snooze: { scope, until in monitor.snooze(alert, in: source.id, scope: scope, until: until) },
-                     unsnooze: { monitor.unsnooze(alert, in: source.id) })
+                     unsnooze: { monitor.unsnooze(alert, in: source.id) },
+                     custom: { SnoozeEditorWindow.present(alert, source.id) })
     }
 
     private func link(for id: UUID) -> URL? {
@@ -797,6 +805,7 @@ private struct AlertListRow: View {
     let open: (URL) -> Void
     let snooze: (Snooze.Scope, Date) -> Void
     let unsnooze: () -> Void
+    var custom: (() -> Void)?
     @State private var hovered = false
 
     var body: some View {
@@ -831,7 +840,7 @@ private struct AlertListRow: View {
             Spacer(minLength: 12)
             VStack(alignment: .trailing, spacing: 6) {
                 HStack(spacing: 6) {
-                    if let until = alert.snoozedUntil, snoozed { Chip(text: "Snoozed until \(Format.clock(until))", color: Glass.muted) }
+                    if let until = alert.snoozedUntil, snoozed { Chip(text: "Snoozed until \(Format.until(until, now: now))", color: Glass.muted) }
                     if let flaps = alert.flapCount, !snoozed { Chip(text: "⟳ \(flaps)× in 1h", color: Glass.warning) }
                     if alert.isNew(now: now) && !snoozed { Chip(text: "New", color: Theme.markIris) }
                     if alert.severity != .none { Chip(text: alert.severity.label, color: tint) }
@@ -858,9 +867,13 @@ private struct AlertListRow: View {
             if snoozed { Button("Unsnooze") { unsnooze() } }
             Menu("Snooze") {
                 ForEach(Snooze.presets(now: now), id: \.label) { preset in Button(preset.label) { snooze(.alert, preset.until) } }
+                if let custom { Divider(); Button("Custom…", action: custom) }
             }
             Menu("Snooze All \(alert.name)") {
                 ForEach(Snooze.presets(now: now), id: \.label) { preset in Button(preset.label) { snooze(.name, preset.until) } }
+            }
+            if let custom {
+                Button(config?.kind.canSilence == true ? "Snooze or Silence by Labels…" : "Snooze by Labels…", action: custom)
             }
             Divider()
             Button("Copy Alert Name") { copy(alert.name) }

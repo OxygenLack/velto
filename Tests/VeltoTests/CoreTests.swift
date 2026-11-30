@@ -119,4 +119,36 @@ import Testing
         let json = try JSONSerialization.jsonObject(with: Data(Render.json(snap, now: now).utf8)) as? [String: Any]
         #expect(json?["status"] as? String == "partial" && json?["firing"] as? Int == 2, "json summary")
     }
+
+    @Test("Format.resets") func resets() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let now = Date(timeIntervalSince1970: 1_796_000_000) // a Monday, 2026-11-30 UTC
+        #expect(Format.resets(now.addingTimeInterval(102 * 60), now: now, calendar: calendar) == "resets in 1 h 42 m")
+        #expect(Format.resets(now.addingTimeInterval(42 * 60), now: now, calendar: calendar) == "resets in 42 m")
+        let thursday = calendar.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: 9))!
+        #expect(Format.resets(thursday, now: now, calendar: calendar) == "resets Thu 09:00")
+    }
+
+    @Test("Per-source check intervals") func intervals() throws {
+        let fast = Source(name: "a", kind: .thisMac)
+        let slow = Source(name: "b", kind: .thisMac, refreshSeconds: 900)
+        let config = Config(refreshSeconds: 30, sources: [fast, slow])
+        #expect(config.interval(for: fast) == 30 && config.interval(for: slow) == 900, "own interval or the default")
+        let now = Date()
+        #expect(config.isDue(slow, lastChecked: nil, now: now), "never checked is due")
+        #expect(!config.isDue(slow, lastChecked: now.addingTimeInterval(-600), now: now))
+        #expect(config.isDue(slow, lastChecked: now.addingTimeInterval(-900), now: now))
+        #expect(config.isDue(fast, lastChecked: now.addingTimeInterval(-28), now: now), "half a tick early counts")
+        #expect(!config.isDue(fast, lastChecked: now.addingTimeInterval(-26), now: now))
+        #expect(config.shortestInterval == 30)
+        #expect(Config(refreshSeconds: 300, sources: [Source(name: "c", kind: .thisMac, refreshSeconds: 15), slow]).shortestInterval == 15)
+        #expect(Config(refreshSeconds: 60).shortestInterval == 60, "no sources: the default")
+        #expect(Config.intervalLabel(15) == "15 s" && Config.intervalLabel(120) == "2 min" && Config.intervalLabel(3600) == "1 h")
+
+        let decoded = try JSONDecoder().decode(Source.self, from: Data(#"{"name":"x","kind":"thisMac"}"#.utf8))
+        #expect(decoded.refreshSeconds == nil, "older configs use the default")
+        let tiny = try JSONDecoder().decode(Source.self, from: Data(#"{"name":"x","kind":"thisMac","refreshSeconds":1}"#.utf8))
+        #expect(tiny.refreshSeconds == 5, "at least 5 seconds")
+    }
 }

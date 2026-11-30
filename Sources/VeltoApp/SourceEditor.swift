@@ -17,6 +17,14 @@ struct SourceEditor: View {
 
     enum TestResult { case success(Int), failure(String) }
 
+    private var planFooter: String? {
+        switch source.kind {
+        case .chatGPTPlan: "Reads Codex's local session logs. Updates while Codex runs; chatgpt.com usage shows up after the next Codex session."
+        case .claudePlan: "Updates with every Claude Code response; claude.ai usage shows up after the next one."
+        default: nil
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
             GlassSection(title: "Connection", footer: urlHelp) {
@@ -30,6 +38,15 @@ struct SourceEditor: View {
                                 ForEach(group.kinds, id: \.self) { Text($0.label).tag($0) }
                             }
                         }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                GlassRow(label: "Check every", detail: source.refreshSeconds == nil ? "The interval in Settings" : nil) {
+                    Picker("", selection: $source.refreshSeconds) {
+                        Text("Default (\(Config.intervalLabel(monitor.config.refreshSeconds)))").tag(Int?.none)
+                        Divider()
+                        ForEach(Config.sourceRefreshChoices, id: \.self) { Text(Config.intervalLabel($0)).tag(Int?.some($0)) }
                     }
                     .labelsHidden()
                     .fixedSize()
@@ -93,6 +110,14 @@ struct SourceEditor: View {
                         Toggle("", isOn: $source.thisMac.thermal).toggleStyle(.switch).labelsHidden()
                     }
                     MetricRow(label: "Battery", detail: "Bad below, in %. Hidden on Macs without a battery.", setting: $source.thisMac.battery)
+                }
+            }
+
+            if source.kind == .claudePlan { ClaudeStatusLineSection() }
+
+            if source.kind.isPlan {
+                GlassSection(title: "Limits", footer: planFooter) {
+                    MetricRow(label: "Each window", detail: "Bad above, in %", setting: $source.planLimit)
                 }
             }
 
@@ -180,7 +205,7 @@ struct SourceEditor: View {
                 }
                 let snoozes = monitor.config.mutes.filter { $0.sourceID == source.id && $0.until > Date() }
                 if !snoozes.isEmpty {
-                    GlassRow(label: "Snoozed", detail: snoozes.map { "\($0.alertName)\($0.alertID == nil ? " (all)" : "") until \(Format.clock($0.until))" }.joined(separator: "\n")) {
+                    GlassRow(label: "Snoozed", detail: snoozes.map { "\($0.label) \($0.untilText())" }.joined(separator: "\n")) {
                         Button("Unsnooze All") { monitor.removeMutes(Set(snoozes.map(\.id))) }.buttonStyle(GlassButtonStyle())
                     }
                 }
@@ -548,6 +573,93 @@ private struct RepoChecklist: View {
 }
 
 /// A local metric with a switch and, while on, its warn and crit thresholds.
+/// Connects Velto to Claude Code's status line, which is where Claude Code reports plan limits. Only a
+/// click changes `~/.claude/settings.json`, and only its `statusLine` key.
+private struct ClaudeStatusLineSection: View {
+    @State private var state: ClaudeSettings.State?
+    @State private var error: String?
+    @State private var lastUpdate: Date?
+
+    /// The CLI inside this app. A `swift run` build has none, so it can't connect.
+    private var veltoPath: String? {
+        let url = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/velto")
+        return FileManager.default.isExecutableFile(atPath: url.path) ? url.path : nil
+    }
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            GlassSection(title: "Status line", footer: "Changes only statusLine in ~/.claude/settings.json. Disconnect puts your previous command back.") {
+                GlassRow(label: title, detail: detail(now: context.date)) { button }
+                if let error {
+                    Label(error, systemImage: "exclamationmark.triangle.fill").font(.system(size: 12)).foregroundStyle(Theme.warning)
+                }
+            }
+        }
+        .onAppear(perform: reload)
+    }
+
+    private var title: String {
+        switch state {
+        case .connected: "Connected"
+        case .stalePath: "Velto moved"
+        case .changedByHand: "Changed by hand"
+        case .notConnected, nil: "Not connected"
+        }
+    }
+
+    private func detail(now: Date) -> String {
+        let updated = lastUpdate.map { " · last update \(Format.ago($0, now: now))" } ?? ""
+        switch state {
+        case .connected(let wrapped?): return "Runs \"\(short(wrapped))\" after Velto" + updated
+        case .connected(nil): return "Velto shows its own status line" + updated
+        case .stalePath: return "The status line points to an old copy of Velto"
+        case .changedByHand: return "The status line no longer runs Velto · connect again to wrap the current command"
+        case .notConnected(let command):
+            let current = command.map { "\nCurrent command: \($0)" } ?? ""
+            return (veltoPath == nil ? "Install Velto.app to connect (no bundled CLI)" : "Claude Code sends plan usage to its status line") + current
+        case nil: return ""
+        }
+    }
+
+    @ViewBuilder private var button: some View {
+        switch state {
+        case .connected:
+            Button("Disconnect") { perform { try ClaudeSettings.disconnect() } }.buttonStyle(GlassButtonStyle())
+        case .stalePath:
+            Button("Reconnect") { connect() }.buttonStyle(GlassButtonStyle(prominent: true)).disabled(veltoPath == nil)
+        default:
+            Button("Connect") { connect() }.buttonStyle(GlassButtonStyle(prominent: true)).disabled(veltoPath == nil || state == nil)
+        }
+    }
+
+    /// "burn statusline" for "/Users/me/.cargo/bin/burn statusline".
+    private func short(_ command: String) -> String {
+        guard let first = command.split(separator: " ").first else { return command }
+        return command.replacingOccurrences(of: String(first), with: (String(first) as NSString).lastPathComponent)
+    }
+
+    private func connect() {
+        guard let veltoPath else { return }
+        perform { try ClaudeSettings.connect(veltoPath: veltoPath) }
+    }
+
+    private func perform(_ action: () throws -> Void) {
+        do { try action(); error = nil } catch { self.error = error.localizedDescription }
+        reload()
+    }
+
+    private func reload() {
+        lastUpdate = ClaudePlan.load()?.observedAt
+        do {
+            let settings = try ClaudeSettings.load()
+            state = ClaudeSettings.state(settings: settings, record: ClaudeSettings.loadRecord(), veltoPath: veltoPath ?? "")
+        } catch {
+            state = nil
+            self.error = error.localizedDescription
+        }
+    }
+}
+
 private struct MetricRow: View {
     let label: String
     let detail: String
@@ -617,7 +729,7 @@ struct SettingsForm: View {
             }
 
             GlassSection(title: "General") {
-                GlassRow(label: "Check every") {
+                GlassRow(label: "Check every", detail: "Default for all sources. Each source's editor can set its own.") {
                     Picker("", selection: Binding(get: { monitor.config.refreshSeconds },
                                                   set: { value in monitor.update { $0.refreshSeconds = value } })) {
                         ForEach(Config.refreshChoices, id: \.self) { seconds in
@@ -730,8 +842,8 @@ struct SettingsForm: View {
             if !snoozes.isEmpty {
                 GlassSection(title: "Snoozed", footer: "Local only. Snoozed alerts still show, dimmed, but don't count or notify.") {
                     ForEach(snoozes) { mute in
-                        GlassRow(label: mute.alertName + (mute.alertID == nil ? " (every alert with this name)" : ""),
-                                 detail: [sourceName(mute.sourceID), "until \(Format.clock(mute.until))"].compactMap { $0 }.joined(separator: " · ")) {
+                        GlassRow(label: mute.label,
+                                 detail: [sourceName(mute.sourceID), mute.untilText()].compactMap { $0 }.joined(separator: " · ")) {
                             Button("Unsnooze") { monitor.removeMutes([mute.id]) }.buttonStyle(GlassButtonStyle())
                         }
                     }

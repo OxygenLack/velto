@@ -3,7 +3,7 @@ import SwiftUI
 import VeltoCore
 
 /// The main window's dark glass look (after Linory): frosted charcoal, soft white edges, Iris accents.
-/// The menu-bar popover stays a plain system popover.
+/// The menu-bar panel uses its own glass (see MenuWindow).
 enum Glass {
     static let ink = Color(hex: 0x111319)
     static let surface = Color(hex: 0x1B1D25)
@@ -11,7 +11,7 @@ enum Glass {
     static let cardRadius: CGFloat = 18
     static let fieldRadius: CGFloat = 10
 
-    // The kit's status colors, tuned for dark surfaces. The popover keeps the system ones.
+    // The kit's status colors, tuned for dark surfaces. The menu keeps the system ones.
     static let critical = Color(hex: 0xE66A56)
     static let warning = Color(hex: 0xE8AD61)
     static let healthy = Color(hex: 0x6EBFA5)

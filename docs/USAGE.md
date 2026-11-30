@@ -69,6 +69,33 @@ Choose **This Mac** under **Add Source → Suggested**, or as the source type, t
 
 Each check has a switch, and CPU, disk and battery have editable thresholds. CPU is the average since the previous check (the first check samples for one second), so a short compile spike doesn't fire but sustained load does. When CPU or memory pressure is in warning or critical, the check names the three busiest processes. Macs without a battery have no battery check. Disk free counts purgeable space as available, like Finder.
 
+## AI plans
+
+Velto shows how much of your Claude and ChatGPT subscription limits you've used, one bar per window (5-hour, weekly), with when it was last updated and when it resets. Both sources read files on this Mac only: no API calls, no tokens.
+
+Each plan source has one **Limits** setting for all its windows: warning above 90 %, critical above 98 % by default. A window past the threshold counts as firing like any other check; turn the setting off to only show the bars.
+
+Old numbers stay on screen while their window is open, with "updated … ago" under the bar. Once a window has reset and nothing newer arrived, it shows 0 % and "reset · no newer data".
+
+Velto only sees usage that Codex or Claude Code report. Usage on chatgpt.com or claude.ai counts toward the same limits but shows up only after your next Codex session or Claude Code response.
+
+### ChatGPT plan
+
+Choose **ChatGPT plan** under **Add Source → Suggested** (it appears when `~/.codex/sessions` exists), or as the source type under Local. Velto reads the newest Codex session log (`~/.codex/sessions/**/rollout-*.jsonl`) that carries rate limits, so the numbers update while Codex runs and match `/status` in Codex. Before Codex has run once with a ChatGPT login, the source shows "No usage yet · Run Codex once".
+
+### Claude plan
+
+Choose **Claude plan** under **Add Source → Suggested** (it appears when `~/.claude` exists), or as the source type under Local. Claude Code reports your Pro or Max limits only to its status line, so Velto needs to sit in it:
+
+1. In the Claude plan source's editor, click **Connect** under Status line.
+2. Use Claude Code once. The source then shows 5-hour and Weekly bars that match `/usage`.
+
+**Connect** changes only `statusLine` in `~/.claude/settings.json`. Your previous status line command keeps running: Velto saves the limits, then hands the same input to that command and prints its output. If it fails, takes longer than 2 seconds or prints nothing, Velto prints its own line (`Claude 5h 68% · wk 21%`) instead. Other keys in `settings.json` keep their values, but their order and spacing may change; before the first change Velto copies the whole file to `claude-settings.backup.json` in its folder.
+
+**Disconnect** puts your previous `statusLine` back exactly, or removes the key if there was none. It refuses when the status line was changed since Velto set it. If Velto.app moves, the editor shows **Reconnect**. A build run with `swift run` has no bundled CLI and can't connect.
+
+The numbers update with every Claude Code response. claude.ai usage shows up after the next one.
+
 ## Docker
 
 Choose **Docker** under **Add Source → Suggested** (it appears when Velto finds the `docker` CLI), or as the source type. Velto runs `docker ps` in your login shell, so Docker Desktop, OrbStack, Colima, Podman's Docker shim and remote hosts through `docker context` all work. Leave **Context** empty for the current one.
@@ -121,6 +148,8 @@ Right-click an alert to snooze it, or every alert with its name in that source, 
 
 Quiet hours (Settings) pause notifications during a time window, optionally letting critical alerts through. Counts and status lines are unaffected.
 
+**Snooze or silence by labels:** right-click an alert → **Snooze by Labels…** (or **Custom…** at the end of any Snooze or Silence Upstream menu). The editor starts with the alert's labels, so it matches exactly that alert. Uncheck labels to widen it, add conditions, or change the operator: `=`, `!=`, `=~` and `!~` (regex matches the whole value, as in Alertmanager; a missing label counts as empty). "Matches now" lists the firing alerts it would catch. Durations go from 15 minutes to 1 week, or a custom date and time. A local snooze can also last **Until Resolved**: it ends once no alert of that source matches it any more. For Alertmanager and Grafana sources, switch to **Silence in Alertmanager** to create the silence upstream with the same matchers and your own comment.
+
 **Snooze everything at once:** the bell in the menu, the Alerts page's **Snooze All** and right-clicking a source in the menu snooze every firing alert for the same three durations. Settings → **Snoozed** lists active snoozes with Unsnooze buttons.
 
 ## Notifications
@@ -141,13 +170,16 @@ Velto notifies when an alert starts firing. Settings → Notifications tunes wha
 
 - **Right-click** (or Control-click) the menu bar icon for Check Now, Snooze All Firing, Pause Notifications, Open Velto, Add Source, Settings and Quit.
 - **⌃⌥V** opens the menu from any app once turned on in Settings → General.
-- In the menu: **⌘R** checks now, **⌘O** opens the window, **⌘N** adds a source, **←** goes back. The slider icon on a source page opens its editor.
+- The menu's bottom rows: **Check Now** (⌘R), **Notifications** (pause, snooze all firing, notification settings), **Open Velto** (⌘O), **Settings…** (⌘,) and **Quit Velto** (⌘Q).
+- Right-click the menu's header for **Add Source…** (⌘N works anywhere in the menu) and **Open Dashboard**.
+- In the menu: **←** goes back, **Esc** closes it. The slider icon on a source page opens its editor.
 - In the window: **⌘1** to **⌘4** switch pages, **⌘N** adds a source, **⌘F** searches alerts and history, **⌘[** goes back from a source.
 - Settings → General → **Show count in the menu bar** off leaves only the icon.
 
 ## Managing sources
 
 - **Turn a source off** with its switch on the Sources page or in its editor. It keeps its settings, token and snoozes and simply stops being checked. Removing a source asks first, and offers turning it off instead.
+- **Check interval:** each source's editor has **Check every**: Default (the interval in Settings → General) or its own, from 15 seconds to 1 hour. Check a CI repo or a status page every 15 minutes and a probe every 15 seconds. **Check Now** always checks every source.
 - **Duplicate** a source (editor header or right-click) for another tenant or environment; the stored token is copied too.
 - **Reorder** with Move Up and Move Down in the right-click menu. The order applies to the menu and `velto alerts`.
 - **Backup:** Settings → Backup exports sources as JSON and imports them on another Mac. Tokens and passwords stay in the Keychain and aren't exported; an import skips sources you already have and also accepts a `config.json`.
@@ -205,10 +237,60 @@ velto status                      # "3 firing", "All clear", "2 firing · 1 offl
 velto checks                      # pinned queries, target health and probes (also --source, --json)
 velto history --since 7d          # what fired and resolved, newest first (also --source, --format csv|json)
 velto refresh                     # ask the app to check now, then show the result
+velto statusline --then 'CMD'     # Claude Code status line: save plan limits, then run CMD (set up by Connect)
 velto doctor                      # paths, sources and their last errors
 ```
 
 `--json` and `--no-color` work where they make sense; `NO_COLOR` is honored.
+
+### Changing things from the terminal
+
+Everything you can do in the app works from `velto` too. The CLI sends each change to the Velto app, which makes it exactly as a click would (and starts in the background if it isn't running), so the menu, notifications and the CLI never disagree. Secrets go to the Keychain through the app, never into the config file or your shell history.
+
+```bash
+velto snooze DiskSpaceLow --for 4h            # every alert with this name in its source
+velto snooze DiskSpaceLow --target db-02      # only the alerts whose target matches
+velto snooze --match 'instance=~"db-.*"' --source Prod --for resolved
+velto snooze --all --for tomorrow             # everything firing, until 09:00 tomorrow
+velto snoozes                                 # what is snoozed, with ids
+velto unsnooze DiskSpaceLow                   # or a snooze id, or --all
+velto silence HostDown --for 2h --comment "deploying"   # upstream, Alertmanager and Grafana only
+velto unsilence <silence-id> --source Prod
+velto pause --for 1h                          # pause notifications · velto resume
+```
+
+`--for` takes `30m`, `4h`, `2d`, `1w`, `tomorrow` or a time like `14:30` (the next one); the default is 1 hour. `resolved` makes a snooze last until no matching alert fires. An alert name snoozes every alert with that name in its source, like the menu's "every alert with this name"; when the name fires in more than one source, add `--source`. Silencing several alerts that share a name needs `--target` for one or `--name` for all.
+
+Sources:
+
+```bash
+velto sources                                 # id, kind and state of each source
+velto source kinds                            # what you can add
+velto source add prometheus --name Prod --url https://prom.example.com --requires vpn
+velto source add mimir --url https://mimir.example.com --org team-a --auth bearer --secret-stdin < token.txt
+velto source add githubactions --token-command 'gh auth token' --repo owner/repo --repo owner/other@release
+velto source add probes --name Edge --probe http:https://example.com/health --probe tls:example.com
+velto source edit Prod --query 'count(up == 0) or vector(0)' --query-name 'Targets down' --crit 0
+velto source edit "This Mac" --metric cpu=80/95 --metric thermal=off
+velto source show Prod                        # its settings (--json for all of them)
+velto source test Prod                        # check once, nothing saved
+velto source secret Prod                      # store a token, password or key (prompted, or from stdin)
+velto source disable Prod                     # enable, duplicate, move Prod up|down, remove Prod --yes
+```
+
+`velto source help` lists every option. For anything without one, edit the JSON: `velto source show Prod --json > prod.json`, change it, then `velto source apply prod.json`.
+
+Settings and the rest:
+
+```bash
+velto settings                                # every setting and its value
+velto settings set quiet-hours 22:00-07:00    # also: interval, notify-min, sound, remind, notify-resolved,
+                                              # notify-offline, quiet-critical, notifications,
+                                              # menu-bar-count, global-shortcut, launch-at-login
+velto backup export sources.json              # backup import sources.json
+velto claude connect                          # Claude plan source: also disconnect, status
+velto open settings                           # overview, alerts, sources or settings
+```
 
 ### Starship
 

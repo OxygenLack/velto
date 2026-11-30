@@ -141,6 +141,34 @@ public enum Format {
         return String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
     }
 
+    /// The end of a snooze or silence: "14:00" today, "Thu 09:00" within a week, "12 Mar 09:00" later,
+    /// "resolved" for a snooze that waits for the alert to stop.
+    public static func until(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        if date >= Mute.resolvedEnd { return "resolved" }
+        if calendar.isDate(date, inSameDayAs: now) { return clock(date, calendar: calendar) }
+        let days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+        if date.timeIntervalSince(now) < 6 * 86400 {
+            return "\(days[(calendar.component(.weekday, from: date) - 1) % 7]) \(clock(date, calendar: calendar))"
+        }
+        let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        let parts = calendar.dateComponents([.day, .month], from: date)
+        return "\(parts.day ?? 1) \(months[((parts.month ?? 1) - 1) % 12]) \(clock(date, calendar: calendar))"
+    }
+
+    /// "resets in 1 h 42 m" when less than a day away, else "resets Thu 09:00".
+    public static func resets(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let seconds = date.timeIntervalSince(now)
+        if seconds < 86400 {
+            let minutes = max(1, Int((seconds / 60).rounded(.up)))
+            let h = minutes / 60, m = minutes % 60
+            return "resets in " + (h == 0 ? "\(m) m" : m == 0 ? "\(h) h" : "\(h) h \(m) m")
+        }
+        // English day names like the rest of Velto's output, whatever the system language.
+        let days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+        let weekday = calendar.component(.weekday, from: date)
+        return "resets \(days[(weekday - 1) % 7]) \(clock(date, calendar: calendar))"
+    }
+
     public static func count(_ n: Int, _ singular: String) -> String { "\(n) \(singular)\(n == 1 ? "" : "s")" }
 }
 

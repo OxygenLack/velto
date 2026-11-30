@@ -25,9 +25,17 @@ public struct Check: Codable, Identifiable, Hashable, Sendable {
     public var state: CheckState
     /// Why it is unknown, or what the threshold was.
     public var message: String?
+    /// How full, 0–1, for share-like checks: drawn as a bar. The producer clamps it.
+    public var gauge: Double?
+    /// When a quota window starts over.
+    public var resetsAt: Date?
+    /// When the value was measured, when that differs from when Velto checked.
+    public var observedAt: Date?
 
-    public init(id: String, name: String, value: Double? = nil, display: String, state: CheckState, message: String? = nil) {
+    public init(id: String, name: String, value: Double? = nil, display: String, state: CheckState, message: String? = nil,
+                gauge: Double? = nil, resetsAt: Date? = nil, observedAt: Date? = nil) {
         self.id = id; self.name = name; self.value = value; self.display = display; self.state = state; self.message = message
+        self.gauge = gauge; self.resetsAt = resetsAt; self.observedAt = observedAt
     }
 }
 

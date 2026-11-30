@@ -11,6 +11,11 @@ enum Snapshots {
         let now = Date()
         let production = Source(name: "Production", kind: .prometheus, url: "https://prometheus.example.com", linkURL: "https://grafana.example.com")
         let homelab = Source(name: "Homelab", kind: .mimir, url: "https://mimir.example.com")
+        let claude = Source(name: "Claude plan", kind: .claudePlan)
+        let plan = PlanUsage(windows: [
+            PlanWindow(id: "five_hour", minutes: 300, usedPercent: 68, resetsAt: now.addingTimeInterval(102 * 60)),
+            PlanWindow(id: "seven_day", minutes: 10080, usedPercent: 92, resetsAt: now.addingTimeInterval(3.5 * 86400)),
+        ], observedAt: now.addingTimeInterval(-180))
         func alert(_ name: String, _ severity: Severity, _ target: String, _ minutes: Double) -> Alert {
             Alert(id: name, name: name, severity: severity, target: target, activeAt: now.addingTimeInterval(-minutes * 60))
         }
@@ -52,14 +57,17 @@ enum Snapshots {
                 resolved: [ResolvedAlert(alert: alert("NodeExporterDown", .critical, "homelab-01", 40), resolvedAt: now.addingTimeInterval(-720))]),
                 state(homelab, []),
             ])),
-            ("checks", config, Snapshot(checkedAt: now.addingTimeInterval(-12), sources: [
+            ("checks", Config(sources: [production, homelab, claude]), Snapshot(checkedAt: now.addingTimeInterval(-12), sources: [
                 state(production, [alert("HighMemoryUsage", .critical, "api-server-01", 23)], checks: [
                     Check(id: "t", name: "Targets up", value: 214, display: "214/216", state: .warn),
                     Check(id: "c", name: "Cert expiry (min)", value: 23, display: "23 days", state: .ok),
                     Check(id: "d", name: "Disk free (min)", value: 11, display: "11 %", state: .warn),
+                    Check(id: "cpu", name: "CPU", value: 18, display: "18 %", state: .ok, gauge: 0.18),
+                    Check(id: "disk", name: "Disk free", value: 41, display: "380 GB · 41 %", state: .ok, gauge: 0.41),
                     Check(id: "q", name: "Queue depth", display: "no data", state: .unknown),
                 ]),
                 state(homelab, []),
+                state(claude, [], checks: plan.checks(settings: PlanUsage.defaultLimit, idPrefix: "claude", now: now)),
             ])),
         ]
         renderSettings(config: config, to: directory)
@@ -68,7 +76,8 @@ enum Snapshots {
             let routes: [(String, MenuRoute)] = switch name {
             case "firing": [("root", .root), ("all", .all), ("source", .source(production.id))]
             case "context": [("source", .source(production.id))]
-            case "grouped", "checks": [("root", .root), ("source", .source(production.id))]
+            case "grouped": [("root", .root), ("source", .source(production.id))]
+            case "checks": [("root", .root), ("source", .source(production.id)), ("plan", .source(claude.id))]
             default: [("root", .root)]
             }
             for (routeName, route) in routes {
@@ -76,11 +85,12 @@ enum Snapshots {
                     NSApp.appearance = NSAppearance(named: appearance)
                     let router = MenuRouter()
                     router.go(route, animated: false)
-                    // The popover material can't render offscreen; the window color stands in for it.
+                    // The glass can't render offscreen; the window color stands in for it.
                     let view = MenuView(monitor: Monitor(preview: config, snapshot: snapshot), router: router, actions: actions)
-                        .padding(.bottom, 4)
-                        .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .padding(20)
+                        .padding(MenuPanel<EmptyView>.padding)
+                        .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .background(PanelShadow(cornerRadius: 22))
+                        .padding(28)
                         .background(scheme == "dark" ? Color(hex: 0x15161C) : Color(hex: 0xC9CAD3))
                     let hosting = NSHostingView(rootView: view)
                     hosting.appearance = NSAppearance(named: appearance)
@@ -133,6 +143,21 @@ enum Snapshots {
                 }
                 window.orderOut(nil)
             }
+            let monitor = Monitor(preview: Config(sources: config.sources.map { var s = $0; s.kind = .alertmanager; return s }), snapshot: snapshot)
+            var target = snapshot.sources[0].alerts[0]
+            target.labels = ["alertname": "HighMemoryUsage", "instance": "api-server-01", "env": "prod", "severity": "critical"]
+            let editor = NSHostingController(rootView: SnoozeEditor(monitor: monitor, alert: target, sourceID: config.sources[0].id) {})
+            let window = NSWindow(contentViewController: editor)
+            Glass.configure(window)
+            window.setContentSize(NSSize(width: 640, height: 760))
+            window.setFrameOrigin(NSPoint(x: -3000, y: -3000))
+            window.orderFrontRegardless()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+            if let image = CGWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(window.windowNumber), [.boundsIgnoreFraming, .bestResolution]) {
+                try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?
+                    .write(to: directory.appendingPathComponent("window-snooze-\(scheme).png"))
+            }
+            window.orderOut(nil)
         }
     }
 }

@@ -1,0 +1,139 @@
+import Foundation
+
+/// How the CLI asks the running app to change something. The app stays the only writer of the config, and
+/// the only process that reads the Keychain or calls a source, so a snooze from the terminal and one from the
+/// menu go through the same code. Requests and replies are distributed notifications carrying JSON.
+public enum Control {
+    public static let requestNotification = Notification.Name("co.varell.velto.control.request")
+    public static let replyNotification = Notification.Name("co.varell.velto.control.reply")
+    /// The userInfo key holding the JSON payload.
+    public static let payloadKey = "json"
+
+    /// App preferences kept in UserDefaults rather than the config, because they are about this Mac's UI.
+    public enum Preference: String, Codable, CaseIterable, Sendable {
+        case notifications, menuBarCount, globalShortcut, launchAtLogin
+    }
+
+    public enum Command: Codable, Sendable {
+        /// Answers once the app is listening; the CLI sends it after launching the app.
+        case ping
+        /// One alert (`byName == false`) or every alert with its name in the source.
+        case snooze(source: UUID, alert: Alert, byName: Bool, until: Date)
+        case snoozeMatching(source: UUID, matchers: [LabelMatcher], until: Date, untilResolved: Bool)
+        /// Every alert firing now, in one source or everywhere.
+        case snoozeAll(source: UUID?, until: Date)
+        /// Nil removes every snooze.
+        case unsnooze(ids: [UUID]?)
+        case silence(source: UUID, matchers: [LabelMatcher], until: Date, comment: String)
+        case expireSilence(source: UUID, silenceID: String)
+        /// Nil resumes.
+        case pauseNotifications(until: Date?)
+        /// Adds the source, or replaces the one with the same id.
+        case saveSource(Source)
+        case removeSource(UUID)
+        case moveSource(UUID, by: Int)
+        case duplicateSource(UUID)
+        /// Nil or empty deletes the stored secret.
+        case setSecret(source: UUID, secret: String?)
+        case testSource(UUID)
+        case importSources(Data)
+        /// Takes only the global settings from this config: sources and snoozes are left alone.
+        case settings(Config)
+        case preference(Preference, Bool)
+        /// Opens the main window on a page: overview, alerts, sources or settings.
+        case show(pane: String?)
+    }
+
+    public struct Request: Codable, Sendable {
+        public var id: UUID
+        public var command: Command
+        public init(id: UUID = UUID(), command: Command) { self.id = id; self.command = command }
+    }
+
+    public struct Reply: Codable, Sendable {
+        public var id: UUID
+        /// What happened, in a line the CLI prints as is.
+        public var message: String?
+        public var error: String?
+        public init(id: UUID, message: String? = nil, error: String? = nil) { self.id = id; self.message = message; self.error = error }
+    }
+
+    public static func encode<T: Encodable>(_ value: T) -> [String: String]? {
+        guard let data = try? Store.encoder.encode(value) else { return nil }
+        return [payloadKey: String(decoding: data, as: UTF8.self)]
+    }
+
+    public static func decode<T: Decodable>(_ type: T.Type, from userInfo: [AnyHashable: Any]?) -> T? {
+        guard let text = userInfo?[payloadKey] as? String else { return nil }
+        return try? Store.decoder.decode(type, from: Data(text.utf8))
+    }
+}
+
+/// Parsing for what people type in a terminal. In core so the tests cover it.
+public enum Parse {
+    /// `30m`, `1h`, `4h`, `2d`, `1w`, `tomorrow` (09:00 the next day) or a clock time `14:30` (the next one).
+    public static func until(_ text: String, now: Date = Date(), calendar: Calendar = .current) -> Date? {
+        let value = text.trimmingCharacters(in: .whitespaces).lowercased()
+        if value == "tomorrow" { return Snooze.presets(now: now, calendar: calendar)[2].until }
+        if let minutes = clock(value) {
+            let start = calendar.startOfDay(for: now)
+            guard let today = calendar.date(byAdding: .minute, value: minutes, to: start) else { return nil }
+            return today > now ? today : calendar.date(byAdding: .day, value: 1, to: today)
+        }
+        return seconds(value, units: ["m": 60, "h": 3600, "d": 86400, "w": 604_800]).map { now.addingTimeInterval($0) }
+    }
+
+    /// A check interval: `15s`, `5m`, `1h` or plain seconds.
+    public static func interval(_ text: String) -> Int? {
+        let value = text.trimmingCharacters(in: .whitespaces).lowercased()
+        if let plain = Int(value) { return plain > 0 ? plain : nil }
+        return seconds(value, units: ["s": 1, "m": 60, "h": 3600]).map { Int($0) }
+    }
+
+    /// `22:00-07:00`.
+    public static func quietHours(_ text: String) -> QuietHours? {
+        let parts = text.split(separator: "-").map { String($0).trimmingCharacters(in: .whitespaces) }
+        guard parts.count == 2, let start = clock(parts[0]), let end = clock(parts[1]) else { return nil }
+        return QuietHours(start: start, end: end)
+    }
+
+    /// `on`, `off`, `true`, `false`, `yes`, `no`, `1`, `0`.
+    public static func bool(_ text: String) -> Bool? {
+        switch text.lowercased() {
+        case "on", "true", "yes", "1": true
+        case "off", "false", "no", "0": false
+        default: nil
+        }
+    }
+
+    /// Minutes after midnight for `HH:MM`.
+    static func clock(_ text: String) -> Int? {
+        let parts = text.split(separator: ":")
+        guard parts.count == 2, let h = Int(parts[0]), let m = Int(parts[1]), (0..<24).contains(h), (0..<60).contains(m) else { return nil }
+        return h * 60 + m
+    }
+
+    private static func seconds(_ value: String, units: [String: Double]) -> TimeInterval? {
+        guard let unit = value.last, let factor = units[String(unit)], let amount = Double(value.dropLast()), amount > 0 else { return nil }
+        return amount * factor
+    }
+}
+
+extension LabelMatcher {
+    /// `instance="db-02"`, `env!=dev`, `namespace=~"staging.*"`, `job!~'node|blackbox'`. Quotes are optional.
+    public init?(parsing text: String) {
+        // The first operator wins, so a value may contain `=`; at that spot the two-character ones are tried
+        // first, so `!=` is not read as a name ending in `!`.
+        guard let start = text.firstIndex(where: { $0 == "=" || $0 == "!" }) else { return nil }
+        let rest = text[start...]
+        guard let op = [Op.regex, .notRegex, .notEqual, .equal].first(where: { rest.hasPrefix($0.rawValue) }) else { return nil }
+        let name = text[..<start].trimmingCharacters(in: .whitespaces)
+        var value = rest.dropFirst(op.rawValue.count).trimmingCharacters(in: .whitespaces)
+        if value.count >= 2, let first = value.first, first == "\"" || first == "'", value.last == first {
+            value = String(value.dropFirst().dropLast())
+        }
+        guard !name.isEmpty else { return nil }
+        self.init(name, op, value)
+        guard isValid else { return nil }
+    }
+}

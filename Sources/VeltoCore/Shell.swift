@@ -30,10 +30,11 @@ public enum Shell {
 
     /// Runs and reports everything; throws only when the process can't start. Login shell: `zsh -lc` with
     /// the arguments joined by spaces, so callers quote what needs quoting. Otherwise `arguments[0]` is the
-    /// executable's path.
-    public static func execute(_ arguments: [String], loginShell: Bool, timeout: TimeInterval = 20) async throws -> Output {
+    /// executable's path. `input`, when given, is written to stdin.
+    public static func execute(_ arguments: [String], loginShell: Bool, timeout: TimeInterval = 20, input: Data? = nil) async throws -> Output {
         guard let first = arguments.first, !first.isEmpty else { throw FetchError.notInstalled("No command given") }
         let name = commandName(arguments)
+        let once = Once()
         return try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
                 let process = Process()
@@ -47,12 +48,28 @@ public enum Shell {
                 let out = Pipe(), err = Pipe()
                 process.standardOutput = out
                 process.standardError = err
-                process.standardInput = FileHandle.nullDevice
+                let stdin = input.map { _ in Pipe() }
+                process.standardInput = stdin ?? FileHandle.nullDevice
                 do { try process.run() } catch {
-                    continuation.resume(throwing: FetchError.notInstalled("\(name) not found"))
+                    if once.claim() { continuation.resume(throwing: FetchError.notInstalled("\(name) not found")) }
                     return
                 }
-                let timer = DispatchWorkItem { if process.isRunning { process.terminate() } }
+                if let input, let stdin {
+                    // A command that exits without reading stdin must not kill Velto with SIGPIPE.
+                    signal(SIGPIPE, SIG_IGN)
+                    DispatchQueue.global(qos: .utility).async {
+                        try? stdin.fileHandleForWriting.write(contentsOf: input)
+                        try? stdin.fileHandleForWriting.close()
+                    }
+                }
+                let timer = DispatchWorkItem {
+                    guard process.isRunning else { return }
+                    process.terminate()
+                    // A child the command started can hold the pipes open after it is killed: stop waiting for them.
+                    DispatchQueue.global().asyncAfter(deadline: .now() + 1) {
+                        if once.claim() { continuation.resume(returning: Output(status: -1, stdout: "", stderr: "", timedOut: true)) }
+                    }
+                }
                 DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: timer)
                 // Drain both pipes while the process runs: a full pipe buffer (64 KB) would block it forever.
                 let errors = Box()
@@ -66,6 +83,7 @@ public enum Shell {
                 reading.wait()
                 process.waitUntilExit()
                 timer.cancel()
+                guard once.claim() else { return }
                 continuation.resume(returning: Output(
                     status: process.terminationStatus,
                     stdout: String(decoding: stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines),

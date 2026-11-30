@@ -1,8 +1,9 @@
 import AppKit
 import VeltoCore
 
-// The CLI only reads the snapshot the app writes. It never touches the network or the Keychain, so a
-// status line stays instant and the user's secrets stay with the signed app.
+// The CLI reads the snapshot and config the app writes (and `statusline` saves Claude's plan limits). It
+// never touches the network or the Keychain, so a status line stays instant and the user's secrets stay
+// with the signed app: every change (snooze, silence, sources, settings) is sent to the app instead.
 
 /// Read from the app bundle the CLI ships in (Velto.app/Contents/Helpers/velto), so there is one version source.
 let version: String = {
@@ -14,14 +15,42 @@ let version: String = {
 let usage = """
 velto \(version) · Prometheus, Grafana Mimir and Alertmanager alerts at a glance
 
-Usage:
+Read:
   velto status [--format default|plain|json|starship|waybar|xbar]
   velto alerts [--source NAME] [--severity critical|warning|info] [--env NAME] [--group] [--format csv|json]
   velto checks [--source NAME] [--json]
   velto history [--since 24h|7d] [--source NAME] [--format csv|json]
-  velto refresh      ask the running app to check all sources now
-  velto doctor       show paths, sources and what might be wrong
-  velto open         open the Velto app
+  velto snoozes [--json]   active snoozes, and whether notifications are paused
+  velto sources [--json]   sources with their id, kind and state
+  velto settings [--json]
+
+Act:
+  velto snooze ALERT [--source NAME] [--target TEXT] [--for DURATION|resolved]
+  velto snooze --match 'label="value"' ... --source NAME [--for DURATION|resolved]
+  velto snooze --all [--source NAME] [--for DURATION]
+  velto unsnooze ALERT|ID [--source NAME]  ·  velto unsnooze --all [--source NAME]
+  velto silence ALERT [--source NAME] [--target TEXT] [--name] [--for DURATION] [--comment TEXT]
+  velto silence --match 'label="value"' ... --source NAME [--for DURATION] [--comment TEXT]
+  velto unsilence ID [--source NAME]
+  velto pause [--for DURATION]   pause notifications  ·  velto resume
+  velto refresh            ask the app to check all sources now
+  velto source ...         add, edit, remove, test and reorder sources (velto source help)
+  velto settings set KEY VALUE
+  velto backup export [FILE]  ·  velto backup import FILE|-
+  velto claude connect|disconnect|status
+                           Claude plan source: put Velto in Claude Code's status line
+  velto statusline [--then CMD]
+                           Claude Code status line: saves plan limits for the Claude plan source,
+                           then runs CMD with the same input and prints its output
+  velto open [overview|alerts|sources|settings]
+  velto doctor             show paths, sources and what might be wrong
+
+DURATION is 30m, 4h, 2d, 1w, tomorrow (09:00) or a time like 14:30; the default is 1h.
+ALERT is an alert name or id; a name snoozes every alert with it, --target narrows to matching targets.
+Matchers use =, !=, =~ and !~; regexes match the whole value.
+Settings: interval, notify-min, sound, remind, notify-resolved, notify-offline, quiet-hours, quiet-critical,
+notifications, menu-bar-count, global-shortcut, launch-at-login.
+Changes are made by the Velto app, which is started in the background if it isn't running.
 
 Options:
   --env NAME         only alerts whose env, environment, cluster or tenant label is NAME
@@ -57,8 +86,25 @@ func fail(_ message: String) -> Never {
 
 let useColor = !flag("--no-color") && ProcessInfo.processInfo.environment["NO_COLOR"] == nil && isatty(STDOUT_FILENO) == 1
 let style = Render.Style(color: useColor)
-if args.dropFirst().contains(where: { $0 == "--help" || $0 == "-h" }) { print(usage); exit(0) }
+if args.dropFirst().contains(where: { $0 == "--help" || $0 == "-h" }) { print(args.first == "source" ? sourceUsage : usage); exit(0) }
 let command = args.isEmpty ? "status" : args.removeFirst()
+
+// Before the snapshot is read: this runs on every Claude Code update and must stay fast.
+if command == "statusline" {
+    final class Line: @unchecked Sendable { var text = "" }
+    let then = option("--then")
+    let input = FileHandle.standardInput.readDataToEndOfFile()
+    let line = Line()
+    let done = DispatchSemaphore(value: 0)
+    Task {
+        line.text = await ClaudeStatusLine.run(stdin: input, then: then, usageURL: Store.claudeUsageURL)
+        done.signal()
+    }
+    done.wait()
+    print(line.text)
+    exit(0) // Never fail: Claude Code would show nothing.
+}
+
 let snapshot = Store.loadSnapshot()
 
 switch command {
@@ -137,7 +183,26 @@ case "refresh":
 case "doctor":
     doctor()
 
+case "snooze": snoozeCommand()
+case "unsnooze": unsnoozeCommand()
+case "snoozes": snoozesCommand()
+case "silence": silenceCommand()
+case "unsilence": unsilenceCommand()
+case "pause": pauseCommand()
+case "resume": resumeCommand()
+case "sources": sourcesCommand()
+case "source": sourceCommand()
+case "settings": settingsCommand()
+case "backup": backupCommand()
+case "claude": claudeCommand()
+
 case "open":
+    if let page = positional() {
+        let pages = ["overview", "alerts", "sources", "settings"]
+        guard pages.contains(page) else { fail("open takes " + pages.joined(separator: ", ")) }
+        _ = send(.show(pane: page))
+        exit(0)
+    }
     guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Store.bundleID) else { fail("Velto.app not found") }
     NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { _, error in
         if let error { fail(error.localizedDescription) }
@@ -183,7 +248,7 @@ func doctor() {
     let reminders = Store.loadState().lastReminded.count
     row(true, "state     \(Store.stateURL.path) · \(Format.count(reminders, "reminder")) tracked")
     let mutes = (config?.mutes ?? []).filter { $0.until > Date() }
-    row(true, "mutes     \(mutes.count) active" + (mutes.isEmpty ? "" : " (" + mutes.map { "until \(Format.clock($0.until))" }.joined(separator: ", ") + ")"))
+    row(true, "mutes     \(mutes.count) active" + (mutes.isEmpty ? "" : " (" + mutes.map { $0.untilText() }.joined(separator: ", ") + ")"))
     print()
     print(style.bold("Sources"))
     if let config, !config.sources.isEmpty {
@@ -191,6 +256,7 @@ func doctor() {
             let state = snapshot?.sources.first { $0.id == source.id }
             var ok: Bool? = state?.lastAttempt == nil ? nil : state?.error == nil
             var line = "\(source.displayName) · \(source.kind.label)" + (source.kind.needsURL ? " · \(source.url)" : "")
+                + style.muted(" · every \(Config.intervalLabel(config.interval(for: source)))")
             if let reason = state?.pausedReason { ok = nil; line += style.muted(" · paused · \(reason)") }
             else if let state, let error = state.error { line += "\n      " + style.critical(error) }
             else if let at = state?.lastSuccess { line += style.muted(" · ok \(Format.ago(at))") }
@@ -201,6 +267,16 @@ func doctor() {
                 line += "\n      " + (source.queries.count == 1 ? "1 query" : "\(source.queries.count) queries")
                 if let first = failing.first {
                     line += style.warning(" (\(failing.count) failing: \"\(first.name)\" · \(first.message ?? ""))")
+                }
+            }
+            if source.kind == .claudePlan {
+                let updated = ClaudePlan.load().map { " · last update \(Format.ago($0.observedAt))" } ?? " · no usage saved yet"
+                let settings = try? ClaudeSettings.load()
+                switch settings.map({ ClaudeSettings.state(settings: $0, record: ClaudeSettings.loadRecord(), veltoPath: executablePath()) }) {
+                case .connected?: line += "\n      status line connected" + updated
+                case .stalePath?: line += "\n      " + style.warning("status line points to another copy of Velto · reconnect it in the source editor"); ok = nil
+                case nil: line += "\n      " + style.warning("~/.claude/settings.json isn't valid JSON"); ok = nil
+                default: line += "\n      " + style.warning("status line not connected · connect it in the source editor"); ok = nil
                 }
             }
             row(ok, line)

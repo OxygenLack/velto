@@ -98,6 +98,8 @@ extension SourceKind {
         case .githubActions: GitHubActions()
         case .gitlab: GitLab()
         case .loki: Loki()
+        case .chatGPTPlan: ChatGPTPlan()
+        case .claudePlan: ClaudePlan()
         }
     }
 

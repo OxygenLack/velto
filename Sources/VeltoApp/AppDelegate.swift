@@ -4,18 +4,30 @@ import SwiftUI
 import VeltoCore
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let monitor = Monitor()
     private let router = MenuRouter()
     private let notifier = Notifier()
     private var statusItem: NSStatusItem!
-    private let popover = NSPopover()
+    private var menuWindow: MenuWindow!
     private var mainWindow: NSWindow?
+    private var snoozeWindow: NSWindow?
     private let navigation = MainNavigation()
     private var subscriptions = Set<AnyCancellable>()
     private var clock: Timer?
     private let network = NetworkGate()
-    private lazy var hotKey = HotKey { [weak self] in self?.togglePopover() }
+    private lazy var hotKey = HotKey { [weak self] in self?.toggleMenu() }
+    private lazy var remote = RemoteControl(
+        monitor: monitor,
+        show: { [weak self] pane in self?.showWindow(pane, addSource: false) },
+        setPreference: { preference, on in
+            switch preference {
+            case .notifications: UserDefaults.standard.set(on, forKey: Notifier.enabledKey)
+            case .menuBarCount: UserDefaults.standard.set(on, forKey: AppDelegate.menuBarCountKey)
+            case .globalShortcut: UserDefaults.standard.set(on, forKey: HotKey.enabledKey)
+            case .launchAtLogin: try LoginItem.setEnabled(on)
+            }
+        })
     static let menuBarCountKey = "menuBarCount"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -27,29 +39,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         statusItem.button?.imagePosition = .imageLeading
         statusItem.button?.target = self
         statusItem.button?.action = #selector(statusItemClicked)
-        // Right-click (or Control-click) opens a quick menu instead of the popover.
+        // Right-click (or Control-click) opens a quick menu instead of the panel.
         statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
 
         let actions = MenuActions(
             refresh: { [weak self] in self?.monitor.refresh() },
-            settings: { [weak self] add in self?.popover.performClose(nil); self?.showWindow(.settings, addSource: add) },
-            open: { [weak self] url in self?.popover.performClose(nil); NSWorkspace.shared.open(url) },
+            settings: { [weak self] add in self?.menuWindow.close(); self?.showWindow(.settings, addSource: add) },
+            open: { [weak self] url in self?.menuWindow.close(); NSWorkspace.shared.open(url) },
             quit: { NSApp.terminate(nil) },
-            window: { [weak self] pane in self?.popover.performClose(nil); self?.showWindow(pane, addSource: false) },
+            window: { [weak self] pane in self?.menuWindow.close(); self?.showWindow(pane, addSource: false) },
             edit: { [weak self] id in
                 guard let self else { return }
-                popover.performClose(nil)
+                menuWindow.close()
                 navigation.sourcePath = [id]
                 showWindow(.sources, addSource: false)
             })
-        // A system popover: the arrow, the material (Liquid Glass on macOS 26), Esc and outside-click
-        // dismissal all come from AppKit, so it behaves like every other menu-bar extra.
-        let hosting = NSHostingController(rootView: MenuView(monitor: monitor, router: router, actions: actions))
-        hosting.sizingOptions = .preferredContentSize
-        popover.contentViewController = hosting
-        popover.behavior = .transient
-        popover.animates = true
-        popover.delegate = self
+        menuWindow = MenuWindow { [monitor, router] in
+            AnyView(MenuPanel { MenuView(monitor: monitor, router: router, actions: actions) })
+        }
+        menuWindow.onClose = { [weak self] in
+            self?.statusItem.button?.highlight(false)
+            self?.router.go(.root, animated: false)
+        }
+
+        SnoozeEditorWindow.present = { [weak self] alert, sourceID in self?.showSnoozeEditor(alert, in: sourceID) }
 
         monitor.$snapshot.sink { [weak self] snapshot in self?.updateStatusItem(snapshot) }.store(in: &subscriptions)
         monitor.onNewAlerts = { [weak self] alerts in self?.notifier.post(alerts) }
@@ -58,7 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         monitor.onReminders = { [weak self] alerts in self?.notifier.postReminders(alerts) }
         monitor.onOutages = { [weak self] down, up in self?.notifier.postOutages(down: down, up: up) }
         notifier.config = { [weak self] in self?.monitor.config ?? Config() }
-        notifier.onOpen = { [weak self] id in self?.showPopover(on: .source(id)) }
+        notifier.onOpen = { [weak self] id in self?.showMenu(on: .source(id)) }
         notifier.onPause = { [weak self] until in self?.monitor.pauseNotifications(until: until) }
         notifier.onSnoozeAll = { [weak self] until in self?.monitor.snoozeAll(until: until) }
         notifier.onSnooze = { [weak self] sourceID, alertID, name, until in
@@ -72,6 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         clock = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
             Task { @MainActor in self.map { $0.updateStatusItem($0.monitor.snapshot) } }
         }
+        remote.start()
         DistributedNotificationCenter.default().addObserver(forName: Store.refreshNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.monitor.refresh() }
         }
@@ -106,21 +120,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     @objc private func statusItemClicked() {
         let event = NSApp.currentEvent
-        if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true { showQuickMenu() } else { togglePopover() }
+        if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true { showQuickMenu() } else { toggleMenu() }
     }
 
-    private func togglePopover() {
-        if popover.isShown { popover.performClose(nil) } else { showPopover(on: .root) }
-    }
-
-    private func showPopover(on route: MenuRoute) {
+    private func toggleMenu() {
         guard let button = statusItem.button else { return }
-        router.go(route, animated: popover.isShown)
-        guard !popover.isShown else { return }
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-        // Keyboard shortcuts (⌘R, ⌘, and ←) need the popover to be key.
-        NSApp.activate(ignoringOtherApps: true)
-        popover.contentViewController?.view.window?.makeKey()
+        menuWindow.toggle(below: button)
+        if menuWindow.isOpen { button.highlight(true) }
+    }
+
+    /// Opens the menu on `route`, or moves an open one there.
+    private func showMenu(on route: MenuRoute) {
+        guard let button = statusItem.button else { return }
+        router.go(route, animated: menuWindow.isOpen)
+        guard !menuWindow.isOpen else { return }
+        menuWindow.open(below: button)
         button.highlight(true)
     }
 
@@ -176,11 +190,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         return item
     }
 
-    func popoverDidClose(_ notification: Notification) {
-        statusItem.button?.highlight(false)
-        router.go(.root, animated: false)
-    }
-
     private func updateStatusItem(_ snapshot: Snapshot) {
         let status = Status(snapshot: snapshot)
         guard let button = statusItem.button else { return }
@@ -203,7 +212,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     func showWindow(_ pane: Pane?, addSource: Bool) {
         if mainWindow == nil {
             let actions = MainWindowActions(
-                showMenu: { [weak self] in self?.showPopover(on: .root) },
+                showMenu: { [weak self] in self?.showMenu(on: .root) },
                 open: { NSWorkspace.shared.open($0) })
             let hosting = NSHostingController(rootView: MainView(monitor: monitor, navigation: navigation, notifier: notifier, actions: actions))
             let window = NSWindow(contentViewController: hosting)
@@ -221,6 +230,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         if addSource { navigation.addSource(in: monitor) }
         NSApp.setActivationPolicy(.regular)
         mainWindow?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// The custom snooze and silence editor, one at a time: opening it again replaces the alert it edits.
+    private func showSnoozeEditor(_ alert: Alert, in sourceID: UUID) {
+        menuWindow.close()
+        let window = snoozeWindow ?? {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 720), styleMask: [], backing: .buffered, defer: false)
+            Glass.configure(window)
+            window.isReleasedWhenClosed = false
+            window.title = "Snooze"
+            window.center()
+            snoozeWindow = window
+            return window
+        }()
+        window.contentViewController = NSHostingController(rootView: SnoozeEditor(monitor: monitor, alert: alert, sourceID: sourceID) { [weak window] in
+            window?.close()
+        })
+        window.setContentSize(NSSize(width: 640, height: 720))
+        window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
 

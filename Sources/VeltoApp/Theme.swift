@@ -88,5 +88,68 @@ extension Color {
 
 }
 
+/// The menu panel's surface: Liquid Glass on macOS 26, the popover material before it.
+struct PanelBackground: View {
+    var cornerRadius: CGFloat
+    /// `.withinWindow` for a panel drawn inside another window, like the overview's preview.
+    var blending: NSVisualEffectView.BlendingMode = .behindWindow
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) {
+            Color.clear.glassEffect(.regular, in: shape)
+        } else {
+            PopoverMaterial(blending: blending).clipShape(shape)
+        }
+        #else
+        PopoverMaterial(blending: blending).clipShape(shape)
+        #endif
+    }
+}
+
+private struct PopoverMaterial: NSViewRepresentable {
+    var blending: NSVisualEffectView.BlendingMode
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .popover
+        view.blendingMode = blending
+        view.state = .active
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+}
+
+/// A soft drop shadow that follows the glass while it animates. Only the outside is drawn, so the
+/// translucent glass is never darkened. The window's own shadow lagged behind the animation.
+struct PanelShadow: View {
+    var cornerRadius: CGFloat
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        shape.fill(.black)
+            .shadow(color: .black.opacity(0.32), radius: 14, y: 8)
+            .mask {
+                Rectangle().padding(-60)
+                    .overlay(shape.fill(.black).blendMode(.destinationOut))
+                    .compositingGroup()
+            }
+            .allowsHitTesting(false)
+    }
+}
+
+/// Shrinks a button slightly while pressed.
+struct PressableStyle: ButtonStyle {
+    var scale: CGFloat = 0.98
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? scale : 1)
+            .animation(.timingCurve(0.23, 1, 0.32, 1, duration: 0.14), value: configuration.isPressed)
+    }
+}
+
 /// SwiftUI has its own `Alert`; inside the app, the name means a firing alert.
 typealias Alert = VeltoCore.Alert

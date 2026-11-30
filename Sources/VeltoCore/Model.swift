@@ -2,7 +2,7 @@ import Foundation
 
 public enum SourceKind: String, Codable, CaseIterable, Sendable {
     // New kinds go at the end: the raw values are what config.json stores.
-    case prometheus, mimir, grafana, alertmanager, probes, thisMac, statuspage, uptimeKuma, gatus, healthchecks, pagerduty, docker, githubActions, gitlab, loki
+    case prometheus, mimir, grafana, alertmanager, probes, thisMac, statuspage, uptimeKuma, gatus, healthchecks, pagerduty, docker, githubActions, gitlab, loki, chatGPTPlan, claudePlan
 
     public var label: String {
         switch self {
@@ -21,8 +21,13 @@ public enum SourceKind: String, Codable, CaseIterable, Sendable {
         case .githubActions: "GitHub Actions"
         case .gitlab: "GitLab"
         case .loki: "Grafana Loki"
+        case .chatGPTPlan: "ChatGPT plan"
+        case .claudePlan: "Claude plan"
         }
     }
+
+    /// AI subscription limits: one warn/crit setting for every window.
+    public var isPlan: Bool { self == .chatGPTPlan || self == .claudePlan }
 
     /// Kinds that answer the Alertmanager v2 API, where Velto can create silences.
     public var canSilence: Bool { self == .grafana || self == .alertmanager }
@@ -78,13 +83,18 @@ public struct Source: Codable, Identifiable, Hashable, Sendable {
     public var enabled: Bool
     /// Which of this source's alerts may notify. Counts and the menu are never affected.
     public var notify: NotifyLevel
+    /// Thresholds for every window of a Claude or ChatGPT plan source, in % used.
+    public var planLimit: MetricSetting
+    /// How often this source is checked, in seconds. Nil uses the interval in Settings.
+    public var refreshSeconds: Int?
 
     public init(id: UUID = UUID(), name: String = "", kind: SourceKind = .prometheus, url: String = "",
                 orgID: String = "", auth: AuthMethod = .none, username: String = "", tokenCommand: String = "",
                 skipTLSVerify: Bool = false, linkURL: String = "", requires: NetworkCondition? = nil,
                 queries: [PinnedQuery] = [], watchTargets: Bool = false, probes: [Probe] = [],
                 thisMac: ThisMacSettings = ThisMacSettings(), dockerContext: String = "",
-                repos: [String] = [], enabled: Bool = true, notify: NotifyLevel = .all) {
+                repos: [String] = [], enabled: Bool = true, notify: NotifyLevel = .all,
+                planLimit: MetricSetting = PlanUsage.defaultLimit, refreshSeconds: Int? = nil) {
         self.id = id; self.name = name; self.kind = kind; self.url = url; self.orgID = orgID; self.auth = auth
         self.username = username; self.tokenCommand = tokenCommand; self.skipTLSVerify = skipTLSVerify; self.linkURL = linkURL
         self.requires = requires
@@ -96,6 +106,8 @@ public struct Source: Codable, Identifiable, Hashable, Sendable {
         self.repos = repos
         self.enabled = enabled
         self.notify = notify
+        self.planLimit = planLimit
+        self.refreshSeconds = refreshSeconds
     }
 
     // Every field but id is optional on disk, so a hand-edited or older config still loads.
@@ -121,6 +133,8 @@ public struct Source: Codable, Identifiable, Hashable, Sendable {
         repos = try c.decodeIfPresent([String].self, forKey: .repos) ?? []
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
         notify = try c.decodeIfPresent(NotifyLevel.self, forKey: .notify) ?? .all
+        planLimit = try c.decodeIfPresent(MetricSetting.self, forKey: .planLimit) ?? PlanUsage.defaultLimit
+        refreshSeconds = try c.decodeIfPresent(Int.self, forKey: .refreshSeconds).map { max(5, $0) }
     }
 
     public var displayName: String { name.isEmpty ? (URL(string: url)?.host ?? (kind.needsURL ? "Untitled" : kind.label)) : name }
@@ -203,6 +217,10 @@ public enum NetworkCondition: Codable, Hashable, Sendable {
 
 public struct Config: Codable, Equatable, Sendable {
     public static let refreshChoices = [15, 30, 60, 120, 300]
+    /// A source may also be checked rarely: CI and status pages rarely need more than every 15 minutes.
+    public static let sourceRefreshChoices = [15, 30, 60, 120, 300, 900, 1800, 3600]
+    /// How often the monitor looks for sources that are due.
+    public static let schedulerTick: TimeInterval = 5
     public var refreshSeconds: Int
     public var sources: [Source]
     public var notifyResolved: Bool
@@ -251,6 +269,29 @@ public struct Config: Codable, Equatable, Sendable {
     }
 }
 
+extension Config {
+    /// This source's interval: its own, or the one in Settings.
+    public func interval(for source: Source) -> Int { source.refreshSeconds ?? refreshSeconds }
+
+    /// Due when never checked, or when its interval has passed. Half a scheduler tick early counts, so a
+    /// 30 s source checked by a 5 s tick runs every 30 s, not every 35.
+    public func isDue(_ source: Source, lastChecked: Date?, now: Date) -> Bool {
+        guard let lastChecked else { return true }
+        return now.timeIntervalSince(lastChecked) >= TimeInterval(interval(for: source)) - Config.schedulerTick / 2
+    }
+
+    /// The shortest interval of the sources that are checked: how often the snapshot is written at least,
+    /// so staleness is judged against it.
+    public var shortestInterval: Int {
+        sources.filter(\.isActive).map(interval(for:)).min() ?? refreshSeconds
+    }
+
+    /// "30 s", "1 min", "15 min", "1 h".
+    public static func intervalLabel(_ seconds: Int) -> String {
+        seconds < 60 ? "\(seconds) s" : seconds < 3600 ? "\(seconds / 60) min" : "\(seconds / 3600) h"
+    }
+}
+
 /// A local snooze: one alert (`alertID`) or every alert with this name in one source (`alertID == nil`).
 public struct Mute: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID
@@ -258,16 +299,47 @@ public struct Mute: Codable, Equatable, Identifiable, Sendable {
     public var alertName: String
     public var alertID: String?
     public var until: Date
+    /// Label conditions, from the custom snooze editor. When set, they decide instead of name and id.
+    public var matchers: [LabelMatcher]?
+    /// Ends once no alert of the source matches any more, instead of at a time.
+    public var untilResolved: Bool
 
-    public init(id: UUID = UUID(), sourceID: UUID, alertName: String, alertID: String? = nil, until: Date) {
-        self.id = id; self.sourceID = sourceID; self.alertName = alertName; self.alertID = alertID; self.until = until
+    /// What an "until resolved" snooze stores as its end, so code that sorts or expires by date still works.
+    public static let resolvedEnd = Date(timeIntervalSince1970: 32_503_680_000) // year 3000
+
+    public init(id: UUID = UUID(), sourceID: UUID, alertName: String, alertID: String? = nil, until: Date,
+                matchers: [LabelMatcher]? = nil, untilResolved: Bool = false) {
+        self.id = id; self.sourceID = sourceID; self.alertName = alertName; self.alertID = alertID
+        self.until = untilResolved ? Self.resolvedEnd : until
+        self.matchers = matchers; self.untilResolved = untilResolved
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        sourceID = try c.decode(UUID.self, forKey: .sourceID)
+        alertName = try c.decode(String.self, forKey: .alertName)
+        alertID = try c.decodeIfPresent(String.self, forKey: .alertID)
+        until = try c.decode(Date.self, forKey: .until)
+        matchers = try c.decodeIfPresent([LabelMatcher].self, forKey: .matchers)
+        untilResolved = try c.decodeIfPresent(Bool.self, forKey: .untilResolved) ?? false
     }
 
     public func matches(_ alert: Alert, in sourceID: UUID) -> Bool {
         guard sourceID == self.sourceID else { return false }
+        if let matchers { return matchers.matches(alert) }
         if let alertID { return alert.id == alertID }
         return alert.name == alertName
     }
+
+    /// For lists: "DiskSpaceLow", "DiskSpaceLow (every alert with this name)" or the matchers.
+    public var label: String {
+        if let matchers { return matchers.text }
+        return alertName + (alertID == nil ? " (every alert with this name)" : "")
+    }
+
+    /// "until 14:00", "until Thu 09:00", "until resolved".
+    public func untilText(now: Date = Date()) -> String { "until " + Format.until(until, now: now) }
 }
 
 /// Notifications pause between `start` and `end`, minutes after midnight. Counts and the menu are untouched.

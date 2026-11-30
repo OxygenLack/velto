@@ -34,6 +34,17 @@ import Testing
         #expect(IntegrationGroup.allCases.allSatisfy { !$0.kinds.isEmpty }, "every group has at least one kind")
     }
 
+    @Test("This Mac gauges and Check decoding") func gauges() throws {
+        #expect(ThisMac.cpuCheck(18, settings: ThisMacSettings.defaultCPU).gauge == 0.18, "CPU gauge")
+        #expect(ThisMac.diskCheck(available: 41, total: 100, settings: ThisMacSettings.defaultDisk).gauge == 0.41, "disk free gauge")
+        #expect(ThisMac.batteryCheck(charge: 82, onBattery: true, charging: false, health: nil, settings: ThisMacSettings.defaultBattery).gauge == 0.82,
+                "battery gauge")
+        #expect(ThisMac.pressureCheck(1).gauge == nil && ThisMac.thermalCheck(.nominal).gauge == nil, "memory and thermal stay text")
+        let old = Data(#"{"id":"c","name":"CPU","value":18,"display":"18 %","state":"ok"}"#.utf8)
+        let check = try JSONDecoder().decode(Check.self, from: old)
+        #expect(check.gauge == nil && check.resetsAt == nil && check.observedAt == nil && check.display == "18 %", "old Check JSON decodes")
+    }
+
     @Test("This Mac checks and Shell") func thisMac() async throws {
         #expect(ThisMac.cpuPercent(previous: [100, 50, 800, 50], current: [200, 100, 950, 50]) == 50, "CPU busy share")
         let wrapped = ThisMac.cpuPercent(previous: [UInt32.max - 9, 0, 0, 0], current: [10, 0, 20, 0])

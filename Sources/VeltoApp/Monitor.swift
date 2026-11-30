@@ -1,8 +1,8 @@
 import Foundation
 import VeltoCore
 
-/// Owns the config and the snapshot: polls every source on a timer and writes the snapshot that the menu
-/// and every CLI integration read.
+/// Owns the config and the snapshot: polls each source on its own interval and writes the snapshot that
+/// the menu and every CLI integration read.
 @MainActor
 final class Monitor: ObservableObject {
     @Published private(set) var config: Config
@@ -47,6 +47,9 @@ final class Monitor: ObservableObject {
     private var savedReminded: [String: Date] = [:]
     private var outages = OutageTracker()
     private var pauseTimer: Timer?
+    /// When each source's last check started. Not `lastAttempt`: a paused source never gets one, and
+    /// would otherwise be retried on every tick.
+    private var lastPolled: [UUID: Date] = [:]
 
     init() {
         var saved: Config?
@@ -82,12 +85,25 @@ final class Monitor: ObservableObject {
         refresh()
     }
 
-    /// Checks every source at once. A request made while one is running is queued, not dropped, so a
-    /// config edit mid-check is still picked up.
+    /// Checks every source at once (Check Now, waking, a config edit). A request made while one is running
+    /// is queued, not dropped, so a config edit mid-check is still picked up.
     func refresh() {
         guard !isRefreshing else { refreshQueued = true; return }
-        let sources = config.sources.filter(\.isActive)
+        check(config.sources.filter(\.isActive))
+    }
+
+    /// The scheduler tick: checks only the sources whose own interval has passed. Skipped while a check
+    /// runs; the next tick picks up whatever is still due.
+    private func refreshDue() {
+        guard !isRefreshing else { return }
+        let now = Date()
+        check(config.sources.filter { $0.isActive && config.isDue($0, lastChecked: lastPolled[$0.id], now: now) })
+    }
+
+    private func check(_ sources: [Source]) {
         guard !sources.isEmpty else { return }
+        let started = Date()
+        for source in sources { lastPolled[source.id] = started }
         isRefreshing = true
         Task {
             let results = await withTaskGroup(of: (UUID, Outcome).self) { group in
@@ -144,6 +160,7 @@ final class Monitor: ObservableObject {
             snapshot.sources[index].pausedReason = nil
             let merged = SnapshotMerge.merge(previous: snapshot.sources[index], result: result, now: now)
             snapshot.sources[index] = merged.source
+            if case .success = result { Snooze.endResolved(&config.mutes, source: merged.source) }
             started += merged.started.map { (merged.source, $0) }
             ended += merged.ended.map { (merged.source, $0) }
             checked.append(merged.source)
@@ -206,6 +223,37 @@ final class Monitor: ObservableObject {
         config.mutes.append(Mute(sourceID: sourceID, alertName: alert.name, alertID: scope == .alert ? alert.id : nil, until: until))
         applyMutes()
         save()
+    }
+
+    /// A snooze from the custom editor: every alert of the source the matchers pick, until a time or
+    /// until none of them fires any more.
+    func snooze(matchers: [LabelMatcher], in sourceID: UUID, until: Date, untilResolved: Bool) {
+        let name = matchers.first { $0.name == "alertname" && $0.op == .equal }?.value ?? matchers.text
+        config.mutes.append(Mute(sourceID: sourceID, alertName: name, until: until, matchers: matchers, untilResolved: untilResolved))
+        applyMutes()
+        save()
+    }
+
+    /// An upstream silence from the custom editor. Returns the error to show, or nil on success.
+    func silence(matchers: [LabelMatcher], in sourceID: UUID, until: Date, comment: String) async -> String? {
+        do {
+            _ = try await createSilence(matchers: matchers, in: sourceID, until: until, comment: comment)
+            return nil
+        } catch {
+            return (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+    }
+
+    /// Creates the silence upstream, shows the Undo notice and checks again. Returns the silence id.
+    func createSilence(matchers: [LabelMatcher], in sourceID: UUID, until: Date, comment: String) async throws -> String {
+        guard let source = config.sources.first(where: { $0.id == sourceID }) else { throw ControlError("source not found") }
+        let credentials = try await Secrets.credentials(for: source)
+        guard let request = SilenceRequest.make(source: source, matchers: matchers, until: until, comment: comment,
+                                                user: NSUserName(), credentials: credentials) else { throw FetchError.invalidURL }
+        let id = try SilenceRequest.silenceID(from: try await Fetcher.send(request, for: source))
+        notify(SilenceNotice(sourceID: sourceID, silenceID: id, message: "Silenced until \(Format.until(until))"))
+        refresh()
+        return id
     }
 
     /// Lifts every snooze that covers this alert, whether set on the alert or on its name.
@@ -313,7 +361,6 @@ final class Monitor: ObservableObject {
         }
         for source in config.sources where !source.enabled { outages.forget(source.id) }
         reconcile()
-        if config.refreshSeconds != old.refreshSeconds { schedule() }
         pendingRefresh?.cancel()
         pendingRefresh = Task {
             try? await Task.sleep(nanoseconds: 1_200_000_000)
@@ -336,7 +383,7 @@ final class Monitor: ObservableObject {
     /// One snapshot entry per configured source, in config order, keeping what is known about each.
     /// Sources still being filled in stay out of the snapshot: a half-typed URL is not "offline".
     private func reconcile() {
-        snapshot.refreshSeconds = config.refreshSeconds
+        snapshot.refreshSeconds = config.shortestInterval
         snapshot.sources = config.sources.filter(\.isActive).map { source in
             guard var existing = snapshot.sources.first(where: { $0.id == source.id }) else { return SourceSnapshot(source: source) }
             existing.name = source.displayName
@@ -352,19 +399,22 @@ final class Monitor: ObservableObject {
         try? Store.save(snapshot)
     }
 
+    /// One short tick for all sources instead of a timer per source: intervals can change at any time,
+    /// and a tick only does work when something is due.
     private func schedule() {
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: TimeInterval(config.refreshSeconds), repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
+        timer = Timer.scheduledTimer(withTimeInterval: Config.schedulerTick, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refreshDue() }
         }
-        timer?.tolerance = Double(config.refreshSeconds) * 0.1
+        timer?.tolerance = 1
     }
 
     private func connectionChanged(_ a: Source, _ b: Source) -> Bool {
         var a = a, b = b
-        // Name, link, network condition and notification settings don't change where alerts come from.
+        // Name, link, network condition, notification settings and interval don't change where alerts come from.
         a.name = ""; b.name = ""; a.linkURL = ""; b.linkURL = ""; a.requires = nil; b.requires = nil
         a.enabled = true; b.enabled = true; a.notify = .all; b.notify = .all
+        a.refreshSeconds = nil; b.refreshSeconds = nil
         return a != b
     }
 
@@ -378,7 +428,7 @@ final class Monitor: ObservableObject {
                 throw FetchError.invalidURL
             }
             let id = try SilenceRequest.silenceID(from: try await Fetcher.send(request, for: source))
-            notify(SilenceNotice(sourceID: sourceID, silenceID: id, message: "Silenced until \(Format.clock(until))"))
+            notify(SilenceNotice(sourceID: sourceID, silenceID: id, message: "Silenced until \(Format.until(until))"))
             refresh()
         } catch {
             notify(SilenceNotice(sourceID: sourceID, silenceID: nil, message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription))
@@ -387,15 +437,44 @@ final class Monitor: ObservableObject {
 
     /// Undo: expires the silence upstream and checks again.
     func expireSilence(_ id: String, in sourceID: UUID) async {
-        guard let source = config.sources.first(where: { $0.id == sourceID }) else { return }
         do {
-            let credentials = try await Secrets.credentials(for: source)
-            guard let request = SilenceRequest.expire(source: source, id: id, credentials: credentials) else { throw FetchError.invalidURL }
-            _ = try await Fetcher.send(request, for: source)
-            silenceNotice = nil
-            refresh()
+            try await expire(silence: id, in: sourceID)
         } catch {
             notify(SilenceNotice(sourceID: sourceID, silenceID: nil, message: "Undo failed · " + ((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)))
+        }
+    }
+
+    func expire(silence id: String, in sourceID: UUID) async throws {
+        guard let source = config.sources.first(where: { $0.id == sourceID }) else { throw ControlError("source not found") }
+        let credentials = try await Secrets.credentials(for: source)
+        guard let request = SilenceRequest.expire(source: source, id: id, credentials: credentials) else { throw FetchError.invalidURL }
+        _ = try await Fetcher.send(request, for: source)
+        silenceNotice = nil
+        refresh()
+    }
+
+    /// Adds the source, or replaces the one with the same id. From the CLI; the editor edits in place.
+    func save(source: Source) {
+        update { config in
+            if let index = config.sources.firstIndex(where: { $0.id == source.id }) { config.sources[index] = source }
+            else { config.sources.append(source) }
+        }
+    }
+
+    func remove(source id: UUID) {
+        update { $0.sources.removeAll { $0.id == id } }
+    }
+
+    /// The global settings from `other`; sources and snoozes stay as they are.
+    func applySettings(from other: Config) {
+        update { config in
+            config.refreshSeconds = other.refreshSeconds
+            config.notifyResolved = other.notifyResolved
+            config.quietHours = other.quietHours
+            config.notifyMinimum = other.notifyMinimum
+            config.notifyOffline = other.notifyOffline
+            config.remindMinutes = other.remindMinutes
+            config.sound = other.sound
         }
     }
 

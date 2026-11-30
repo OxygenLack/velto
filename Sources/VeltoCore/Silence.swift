@@ -1,6 +1,6 @@
 import Foundation
 
-/// Upstream silences, for Alertmanager and Grafana sources. App only: the CLI never touches the network.
+/// Upstream silences, for Alertmanager and Grafana sources. Sent by the app only: `velto silence` asks the app.
 public enum SilenceRequest {
     public static let comment = "Silenced from Velto"
 

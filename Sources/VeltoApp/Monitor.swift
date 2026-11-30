@@ -43,6 +43,8 @@ final class Monitor: ObservableObject {
     private var lastPrune = Date.distantPast
     private var refreshQueued = false
     private var lastReminded: [String: Date] = [:]
+    /// What `state.json` holds, so it is written only when the reminder map changes.
+    private var savedReminded: [String: Date] = [:]
     private var outages = OutageTracker()
     private var pauseTimer: Timer?
 
@@ -61,7 +63,8 @@ final class Monitor: ObservableObject {
             importFromPulse()
         }
         recentEvents = History.load(since: Date().addingTimeInterval(-History.flapWindow))
-        lastReminded = Reminders.seed(snapshot.sources, now: Date())
+        savedReminded = Store.loadState().lastReminded
+        lastReminded = Reminders.seed(snapshot.sources, now: Date(), keeping: savedReminded)
         reconcile()
         schedulePauseEnd()
     }
@@ -160,6 +163,9 @@ final class Monitor: ObservableObject {
         let reminders = config.remindMinutes.map { minutes in
             Reminders.due(snapshot.sources, last: &lastReminded, interval: TimeInterval(minutes * 60), now: now)
         } ?? []
+        if lastReminded != savedReminded, (try? Store.save(AppState(lastReminded: lastReminded))) != nil {
+            savedReminded = lastReminded
+        }
         let outage = outages.update(checked)
         started = started.filter(notifiable)
         ended = ended.filter(notifiable)

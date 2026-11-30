@@ -13,6 +13,7 @@ public enum Store {
     public static var configURL: URL { directory.appendingPathComponent("config.json") }
     public static var snapshotURL: URL { directory.appendingPathComponent("snapshot.json") }
     public static var historyURL: URL { directory.appendingPathComponent("history.jsonl") }
+    public static var stateURL: URL { directory.appendingPathComponent("state.json") }
     public static var pulseConfigURL: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/pulse/config.toml") }
 
     public static func loadConfig() throws -> Config? {
@@ -28,6 +29,14 @@ public enum Store {
     }
 
     public static func save(_ snapshot: Snapshot) throws { try write(snapshot, to: snapshotURL) }
+
+    /// A missing or unreadable file is an empty state: losing reminder times is better than not starting.
+    public static func loadState() -> AppState {
+        guard let data = try? Data(contentsOf: stateURL) else { return AppState() }
+        return (try? decoder.decode(AppState.self, from: data)) ?? AppState()
+    }
+
+    public static func save(_ state: AppState) throws { try write(state, to: stateURL) }
 
     /// Atomic replace, so a status line reading mid-write sees the old file or the new one, never half.
     /// Owner-only permissions: the config names internal hosts even though it holds no secrets.

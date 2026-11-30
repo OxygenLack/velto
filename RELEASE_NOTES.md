@@ -14,10 +14,12 @@
 - Docker source: unhealthy, restarting, dead and crashed containers, through Docker Desktop, OrbStack, Colima or any `docker context`
 - GitHub Actions and GitLab sources: a failed default-branch run is an alert until the build is green, with one-click setup from a signed-in `gh` and a checklist of your recent repositories
 - API key authentication, sent the way each service expects, with a "Get a key" link next to the field
+- Export history and firing alerts as CSV or JSON: `velto history|alerts --format csv|json` and an Export… button on the Alerts page
 
 ## Quality of life
 
 - Notifications: minimum severity, per-source level (all, critical only, off), sound choice, reminders for critical alerts that keep firing, and optional unreachable/back-online notices
+- Reminder timing survives a restart; a reminder that came due while Velto was closed arrives on the first check
 - Pause notifications for 1 hour, 4 hours or until tomorrow from the menu, the window or the right-click menu, with a Resume banner
 - Notification actions: Snooze 4 Hours and Open in Browser; summaries offer Snooze All and Pause; resolved alerts leave Notification Center and resolve notices say how long they fired
 - Send Test Notification, and a warning when macOS blocks Velto's notifications

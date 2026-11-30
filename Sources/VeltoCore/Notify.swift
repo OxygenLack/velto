@@ -86,12 +86,34 @@ public enum Reminders {
         return due
     }
 
-    /// Marks everything firing now as just notified: after a launch, an alert that fired hours ago
-    /// should wait a full interval instead of reminding at once.
-    public static func seed(_ sources: [SourceSnapshot], now: Date) -> [String: Date] {
+    /// The reminder map at launch. Alerts with a saved time keep it, so a restart doesn't reset the
+    /// clock; alerts without one count as just notified and wait a full interval. Saved keys for alerts
+    /// no longer in the snapshot are dropped.
+    public static func seed(_ sources: [SourceSnapshot], now: Date, keeping saved: [String: Date] = [:]) -> [String: Date] {
         var last: [String: Date] = [:]
-        for source in sources { for alert in source.alerts { last[key(source.id, alert.id)] = now } }
+        for source in sources {
+            for alert in source.alerts {
+                let key = key(source.id, alert.id)
+                last[key] = saved[key] ?? now
+            }
+        }
         return last
+    }
+}
+
+/// App bookkeeping that must survive a restart, in `state.json`. Kept out of `snapshot.json`, which is
+/// the CLI's read contract.
+public struct AppState: Codable, Equatable, Sendable {
+    public var version = 1
+    /// When each critical alert last notified, by `Reminders` key.
+    public var lastReminded: [String: Date] = [:]
+
+    public init(lastReminded: [String: Date] = [:]) { self.lastReminded = lastReminded }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        lastReminded = try c.decodeIfPresent([String: Date].self, forKey: .lastReminded) ?? [:]
     }
 }
 

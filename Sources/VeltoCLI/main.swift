@@ -16,9 +16,9 @@ velto \(version) · Prometheus, Grafana Mimir and Alertmanager alerts at a glanc
 
 Usage:
   velto status [--format default|plain|json|starship|waybar|xbar]
-  velto alerts [--source NAME] [--severity critical|warning|info] [--env NAME] [--group] [--json]
+  velto alerts [--source NAME] [--severity critical|warning|info] [--env NAME] [--group] [--format csv|json]
   velto checks [--source NAME] [--json]
-  velto history [--since 24h|7d] [--source NAME] [--json]
+  velto history [--since 24h|7d] [--source NAME] [--format csv|json]
   velto refresh      ask the running app to check all sources now
   velto doctor       show paths, sources and what might be wrong
   velto open         open the Velto app
@@ -26,6 +26,8 @@ Usage:
 Options:
   --env NAME         only alerts whose env, environment, cluster or tenant label is NAME
   --group            fold same-name alerts in a source into one row
+  --format csv|json  for alerts and history: CSV, or JSON (--json is the same)
+                     alerts --format json prints the whole snapshot; csv lists firing alerts
   --no-color         plain text (also honors NO_COLOR)
 """
 
@@ -40,6 +42,13 @@ func option(_ name: String) -> String? {
     guard i + 1 < args.count else { fail("\(name) needs a value") }
     defer { args.removeSubrange(i...(i + 1)) }
     return args[i + 1]
+}
+/// `--format csv|json` on alerts and history, with `--json` as the older spelling of `--format json`.
+func exportFormat() -> Export.Format? {
+    let json = flag("--json")
+    guard let value = option("--format") else { return json ? .json : nil }
+    guard let format = Export.Format(rawValue: value.lowercased()) else { fail("--format must be csv or json") }
+    return format
 }
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(Data("velto: \(message)\n".utf8))
@@ -75,8 +84,16 @@ case "alerts":
     } ?? .none
     let filter = AlertFilter(minimum: minimum, environment: option("--env"))
     let grouped = flag("--group")
-    if flag("--json") { print(Render.json(snapshot)) }
-    else { print(Render.alerts(snapshot, source: source, filter: filter, grouped: grouped, style: style), terminator: "") }
+    switch exportFormat() {
+    // The whole snapshot, as before: scripts already parse it.
+    case .json?: print(Render.json(snapshot))
+    case .csv?:
+        if let source, !(snapshot?.sources ?? []).contains(where: { $0.name.caseInsensitiveCompare(source) == .orderedSame }) {
+            fail("no source named \"\(source)\"")
+        }
+        print(Export.alerts(snapshot, source: source, filter: filter, format: .csv), terminator: "")
+    case nil: print(Render.alerts(snapshot, source: source, filter: filter, grouped: grouped, style: style), terminator: "")
+    }
 
 case "checks":
     let source = option("--source")
@@ -97,8 +114,8 @@ case "history":
     let source = option("--source")
     let events = History.load(since: Date().addingTimeInterval(-amount * seconds))
         .filter { source == nil || $0.source.caseInsensitiveCompare(source!) == .orderedSame }
-    if flag("--json") {
-        print(String(decoding: (try? Store.encoder.encode(events)) ?? Data("[]".utf8), as: UTF8.self))
+    if let format = exportFormat() {
+        print(Export.history(events, format: format), terminator: format == .csv ? "" : "\n")
     } else {
         print(Render.history(events, style: style), terminator: "")
     }
@@ -163,6 +180,8 @@ func doctor() {
     let history = History.load()
     let days = history.first.map { max(1, Int(Date().timeIntervalSince($0.at) / 86400) + 1) } ?? 0
     row(true, "history   \(Store.historyURL.path) · \(Format.count(history.count, "event"))" + (days > 0 ? " · \(Format.count(days, "day"))" : ""))
+    let reminders = Store.loadState().lastReminded.count
+    row(true, "state     \(Store.stateURL.path) · \(Format.count(reminders, "reminder")) tracked")
     let mutes = (config?.mutes ?? []).filter { $0.until > Date() }
     row(true, "mutes     \(mutes.count) active" + (mutes.isEmpty ? "" : " (" + mutes.map { "until \(Format.clock($0.until))" }.joined(separator: ", ") + ")"))
     print()

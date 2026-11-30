@@ -130,7 +130,7 @@ Velto notifies when an alert starts firing. Settings → Notifications tunes wha
 - **Only for:** all alerts, warning and critical, or critical only. Alerts without a severity always notify.
 - **Per source:** each source's editor has **Notify for**: all alerts, critical only, or off.
 - **Sound:** for critical alerts (default), every notification, or never.
-- **Reminders:** re-notify every 30 minutes, hour or 4 hours while a critical alert keeps firing. Counting restarts when Velto launches.
+- **Reminders:** re-notify every 30 minutes, hour or 4 hours while a critical alert keeps firing. Reminder timing survives a restart; a reminder that came due while Velto was closed arrives on the first check.
 - **Resolved:** optional "Resolved" notices say how long the alert fired. A resolved alert's firing notification is removed from Notification Center either way.
 - **Unreachable sources:** optional notice after two failed checks in a row, and another when the source is back.
 - **Pause notifications:** a one-off break for 1 hour, 4 hours or until 09:00 tomorrow, from the bell in the menu, the window header or the right-click menu. The menu shows `Notifications paused until 14:00 · Resume`.
@@ -160,8 +160,28 @@ A source can be set to check only on the corporate network (Source → Only chec
 
 Velto keeps 7 days of fire and resolve events (at most 5,000) in `history.jsonl` next to the snapshot. An alert that started firing 3 or more times in the last hour is marked `⟳ 4× in 1h`. The window's Alerts page has a History tab for the last 24 hours; `velto history` prints it in the terminal.
 
-
 The History tab shows the last 24 hours or 7 days, with a per-day count of fires and resolves, and shares the search field with the Firing tab.
+
+## Export
+
+**Export…** on the Alerts page saves what the tab shows as CSV or JSON: on History, the events in the selected range that match the search; on Firing, the alerts matching the search and filters. Snoozed alerts and paused sources are left out, as in the badge. The file is named `velto-history-2026-11-30.csv` or `velto-alerts-2026-11-30.csv`, and the button is off when the list is empty.
+
+From the terminal:
+
+```bash
+velto history --since 7d --format csv > history.csv
+velto alerts --severity critical --format csv
+```
+
+CSV columns, with dates in ISO 8601 UTC and fields quoted per RFC 4180:
+
+| Export | Columns |
+|---|---|
+| History | `at,source,kind,alert,target` |
+| Alerts | `source,alert,severity,target,summary,since` (`since` is when the alert started, or when Velto first saw it) |
+
+`--format json` is the same as `--json`. For `velto alerts` it prints the whole snapshot, as it always has; the app's JSON export of alerts is a list of firing alerts with their source, id, link and labels.
+
 ## Pinned queries
 
 Prometheus and Mimir sources can watch PromQL values without an alert rule (Source → Pinned queries). Each query has a unit, a side that is bad (above or below) and optional warn and crit thresholds; a value strictly past a threshold counts as firing. An empty result shows `no data` and is never treated as healthy. A broken query marks only its own check, not the whole source. `velto checks` lists every check, healthy ones too.
@@ -183,7 +203,7 @@ velto alerts --env prod           # only alerts labeled env, environment, cluste
 velto alerts --group              # fold same-name alerts: "DiskSpaceLow ×3  postgres-02, -03, -04"
 velto status                      # "3 firing", "All clear", "2 firing · 1 offline" …
 velto checks                      # pinned queries, target health and probes (also --source, --json)
-velto history --since 7d          # what fired and resolved, newest first (also --source, --json)
+velto history --since 7d          # what fired and resolved, newest first (also --source, --format csv|json)
 velto refresh                     # ask the app to check now, then show the result
 velto doctor                      # paths, sources and their last errors
 ```

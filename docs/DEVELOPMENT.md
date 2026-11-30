@@ -4,16 +4,18 @@ Build with Swift and Xcode on macOS. Velto targets macOS 13 and later.
 
 ```sh
 swift build
-swift run VeltoChecks
+swift test
 bash build-app.sh
 ```
+
+`swift test` needs Xcode: the Command Line Tools don't ship the Testing framework. Tests that reach the internet run only with `VELTO_NET=1 swift test`.
 
 The install script builds and signs the app locally, then installs it to `~/Applications/Velto.app`. The CLI ships at `Contents/Helpers/velto` inside the app bundle.
 
 ## Capture demo screens
 
 ```sh
-VELTO_SNAPSHOTS=/tmp/velto-shots swift run VeltoApp
+VELTO_SNAPSHOTS=.build/velto-shots swift run VeltoApp
 ```
 
 The debug build captures the menu and main window with demo data and exits.

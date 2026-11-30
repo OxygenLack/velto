@@ -535,6 +535,7 @@ private struct AlertsPage: View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
             let status = Status(snapshot: monitor.snapshot, now: context.date)
             let groups = monitor.snapshot.sources.map { source in (source, source.alerts.filter(filter.matches)) }.filter { !$0.1.isEmpty }
+            let shownHistory = history.filter(matchesSearch)
             Page(title: "Alerts", subtitle: status.firing == 0 ? "Nothing firing" : "\(status.firing) firing across \(Format.count(status.sources, "source"))") {
                 header
             } content: {
@@ -562,9 +563,10 @@ private struct AlertsPage: View {
                             Button { monitor.removeMutes() } label: { Label("Unsnooze All (\(status.snoozed))", systemImage: "bell") }
                                 .buttonStyle(GlassButtonStyle())
                         }
+                        exportButton(history: shownHistory, now: context.date)
                     }
                     if showHistory {
-                        HistoryList(events: history.filter(matchesSearch), now: context.date, range: historyDays)
+                        HistoryList(events: shownHistory, now: context.date, range: historyDays)
                     } else {
                         filters
                         if groups.isEmpty {
@@ -585,6 +587,22 @@ private struct AlertsPage: View {
         .onChange(of: showHistory) { _ in loadHistory() }
         .onChange(of: historyDays) { _ in loadHistory() }
         .onChange(of: monitor.snapshot.checkedAt) { _ in if showHistory { loadHistory() } }
+    }
+
+    /// Saves what the tab shows: the searched history, or the filtered firing alerts (snoozed ones left out,
+    /// as in `velto alerts --format csv`).
+    private func exportButton(history: [HistoryEvent], now: Date) -> some View {
+        let rows = Export.alertRows(monitor.snapshot, filter: filter, now: now)
+        return Button {
+            if showHistory {
+                ExportPanel.save(prefix: "velto-history") { Export.history(history, format: $0) }
+            } else {
+                ExportPanel.save(prefix: "velto-alerts") { Export.alerts(rows, format: $0) }
+            }
+        } label: { Label("Export…", systemImage: "square.and.arrow.up") }
+            .buttonStyle(GlassButtonStyle())
+            .disabled(showHistory ? history.isEmpty : rows.isEmpty)
+            .help(showHistory ? "Save the events shown as CSV or JSON." : "Save the firing alerts shown as CSV or JSON.")
     }
 
     private func loadHistory() {

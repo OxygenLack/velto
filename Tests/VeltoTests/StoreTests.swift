@@ -1,0 +1,130 @@
+import Foundation
+import Testing
+@testable import VeltoCore
+
+extension VeltoHome {
+    @Suite struct StoreTests {
+        @Test("Config and snapshot files") func store() throws {
+            try VeltoHome.withTemporaryHome {
+                #expect(try Store.loadSnapshot() == nil && Store.loadConfig() == nil, "empty home")
+                let config = Config(refreshSeconds: 60, sources: [prod, lab])
+                try Store.save(config)
+                #expect(try Store.loadConfig() == config, "config round-trips")
+                let snap = snapshot([ok(prod, [critical])])
+                try Store.save(snap)
+                #expect(Store.loadSnapshot() == snap, "snapshot round-trips")
+                let mode = try FileManager.default.attributesOfItem(atPath: Store.configURL.path)[.posixPermissions] as? Int
+                #expect(mode == 0o600, "owner-only config")
+                #expect(try Store.decoder.decode(Config.self, from: Data(#"{"sources":[{"url":"https://x"}]}"#.utf8)).sources[0].kind == .prometheus, "sparse config loads")
+            }
+        }
+
+        @Test("Pulse TOML import") func pulseImport() {
+            let toml = """
+            interval_secs = 45   # comment
+            statusbar_mode = "simple"
+
+            [[sources]]
+            name = "source1"
+            kind = "mimir"
+            url  = "https://mimir.example.com/"
+            org_id = "team#1"
+
+            [[sources]]
+            name = "secured"
+            kind = "prometheus"
+            url = "https://prom.example.com"
+            bearer_token = "s3cret"
+            insecure_skip_tls_verify = true
+
+            [[sources]]
+            name = "az"
+            kind = "grafana"
+            url = "https://g.example.com"
+            token_command = "az account get-access-token --query accessToken -o tsv"
+
+            [[sources]]
+            name = "tickets"
+            kind = "service_now"
+            url = "https://x.service-now.com"
+            """
+            let result = PulseImport(toml: toml)
+            #expect(result.config.refreshSeconds == 30, "interval snaps to the nearest choice")
+            #expect(result.config.sources.map(\.name) == ["source1", "secured", "az"], "supported sources in order")
+            #expect(result.config.sources[0].orgID == "team#1", "# inside a string is not a comment")
+            let secured = result.config.sources[1]
+            #expect(secured.auth == .bearer && result.secrets[secured.id] == "s3cret" && secured.skipTLSVerify, "inline token goes to secrets")
+            #expect(result.config.sources[2].auth == .command && result.config.sources[2].tokenCommand.hasPrefix("az account"), "token command")
+            #expect(result.notes.count == 1 && result.notes[0].contains("tickets"), "unsupported kind is reported")
+        }
+
+        @Test("Owner, runbook and dashboard context") func context() throws {
+            let prometheus = Data("""
+            {"status":"success","data":{"alerts":[
+              {"labels":{"alertname":"A","team":"platform","owner":"x","environment":"prod","cluster":"eu1"},
+               "annotations":{"runbook_url":"https://runbooks.example.com/a","summary":"s","__dashboardUid__":"abc","__panelId__":"7"},
+               "state":"firing","activeAt":"2027-01-15T06:37:00Z"}]}}
+            """.utf8)
+            let a = try AlertParser.prometheus(prometheus)[0]
+            #expect(a.annotations["runbook_url"] == "https://runbooks.example.com/a" && a.annotations.count == 4, "prometheus keeps annotations")
+            #expect(a.runbookURL?.absoluteString == "https://runbooks.example.com/a", "runbook url")
+            #expect(a.owner == "platform" && a.environment == "prod", "owner and env label precedence")
+            #expect(a.dashboardURL(base: "https://grafana.example.com/")?.absoluteString == "https://grafana.example.com/d/abc?viewPanel=7", "dashboard from uid and panel")
+            #expect(a.dashboardURL(base: "") == nil, "no base, no uid link")
+            let linked = Source(kind: .prometheus, url: "https://prom.example.com", linkURL: "https://grafana.example.com/alerting/list")
+            #expect(linked.dashboardURL(for: a)?.absoluteString == "https://grafana.example.com/d/abc?viewPanel=7", "source link host is the base")
+            #expect(Source(kind: .grafana, url: "https://g.example.com/grafana").dashboardURL(for: a)?.absoluteString == "https://g.example.com/grafana/d/abc?viewPanel=7", "grafana source url is the base")
+
+            let grafana = Data(#"[{"labels":{"alertname":"B","squad":"core"},"annotations":{"runbook":"javascript:alert(1)","dashboard_url":"https://d.example.com/x"},"status":{"state":"active"}}]"#.utf8)
+            let b = try AlertParser.alertmanagerV2(grafana)[0]
+            #expect(b.annotations.count == 2, "grafana keeps annotations")
+            #expect(b.runbookURL == nil, "runbook rejects non-http")
+            #expect(b.dashboardURL(base: "")?.absoluteString == "https://d.example.com/x", "explicit dashboard link wins")
+            #expect(b.owner == "core" && b.environment == nil, "squad is an owner")
+
+            let old = Data(#"{"checkedAt":"2027-01-15T06:37:00Z","refreshSeconds":30,"sources":[{"id":"6F9619FF-8B86-D011-B42D-00CF4FC964FF","name":"p","kind":"prometheus","alerts":[{"id":"1","name":"A","severity":"critical","labels":{}}]}]}"#.utf8)
+            let snap = try Store.decoder.decode(Snapshot.self, from: old)
+            #expect(snap.alerts.count == 1 && snap.alerts[0].annotations.isEmpty, "v0.1.0 snapshot decodes")
+
+            let text = Render.alerts(snapshot([ok(prod, [a])]), style: .init(color: false), now: now)
+            #expect(text.contains("platform\n      runbook: https://runbooks.example.com/a\n"), "owner and runbook in alerts output")
+            let xbar = Render.xbar(snapshot([ok(prod, [a, b])]), cli: "/bin/velto", now: now)
+            #expect(xbar.contains("--Runbook | href=https://runbooks.example.com/a") && xbar.contains("--Dashboard | href=https://d.example.com/x"), "xbar submenu links")
+        }
+
+        @Test("Snapshot merge: new, resolved, pruned") func changes() {
+            let a = Alert(id: "a", name: "A", severity: .critical, activeAt: now.addingTimeInterval(-7200))
+            let b = Alert(id: "b", name: "B", severity: .warning)
+            // First-ever check: nothing is new just because Velto is.
+            let first = SnapshotMerge.merge(previous: SourceSnapshot(source: prod), result: .success([a, b]), now: now)
+            #expect(first.started.isEmpty && first.ended.isEmpty, "no baseline, no events")
+            #expect(first.source.alerts[0].firstSeen == a.activeAt && !first.source.alerts[0].isNew(now: now), "first check uses activeAt")
+            #expect(first.source.alerts[1].firstSeen == now && first.source.alerts[1].isNew(now: now), "first check without activeAt is now")
+
+            let later = now.addingTimeInterval(60)
+            let c = Alert(id: "c", name: "C", severity: .info)
+            let second = SnapshotMerge.merge(previous: first.source, result: .success([a, c]), now: later)
+            #expect(second.source.alerts[0].firstSeen == a.activeAt, "firstSeen carried over")
+            #expect(second.started.map(\.id) == ["c"] && second.source.alerts[1].firstSeen == later, "new alert gets now")
+            #expect(second.ended.map(\.id) == ["b"] && second.source.resolved.map(\.id) == ["b"], "disappeared alert is resolved")
+            #expect(!second.source.alerts[1].isNew(now: later.addingTimeInterval(Alert.newWindow)), "new window ends")
+
+            let failed = SnapshotMerge.merge(previous: second.source, result: Result<[Alert], Error>.failure(FetchError.http(500)), now: later.addingTimeInterval(30))
+            #expect(failed.source.alerts == second.source.alerts && failed.source.resolved == second.source.resolved, "failure keeps lists")
+            #expect(failed.source.error == "Server answered 500" && failed.source.lastSuccess == later, "failure sets error only")
+
+            let back = SnapshotMerge.merge(previous: second.source, result: .success([a, b, c]), now: later.addingTimeInterval(60))
+            #expect(back.source.resolved.isEmpty, "firing again leaves the resolved list")
+
+            var many = SourceSnapshot(source: prod, lastSuccess: now)
+            many.resolved = (0..<30).map { ResolvedAlert(alert: Alert(id: "r\($0)", name: "R", severity: .info), resolvedAt: now.addingTimeInterval(Double(-$0 * 150))) }
+            let pruned = SnapshotMerge.merge(previous: many, result: .success([]), now: now)
+            #expect(pruned.source.resolved.count == 20, "resolved list caps at 20")
+            let aged = SnapshotMerge.merge(previous: many, result: .success([]), now: now.addingTimeInterval(1800))
+            #expect(aged.source.resolved.allSatisfy { now.addingTimeInterval(1800).timeIntervalSince($0.resolvedAt) < 3600 } && aged.source.resolved.count == 12, "resolved prunes at 1h")
+
+            let text = Render.alerts(snapshot([second.source].map { var s = $0; s.lastAttempt = now; return s }), style: .init(color: false), now: later)
+            #expect(text.contains("  new\n") && text.contains("resolved in the last hour\n    ✓ B  just now"), "new marker and resolved list")
+        }
+    }
+}

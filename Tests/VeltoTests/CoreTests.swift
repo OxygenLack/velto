@@ -1,0 +1,122 @@
+import Foundation
+import Testing
+@testable import VeltoCore
+
+@Suite struct CoreTests {
+    @Test("Severity labels and order") func severity() {
+        #expect(Severity(label: "critical") == .critical && Severity(label: "page") == .critical, "critical spellings")
+        #expect(Severity(label: "2 - High") == .critical && Severity(label: "3 - Moderate") == .warning, "ServiceNow-style priorities")
+        #expect(Severity(label: "WARNING") == .warning && Severity(label: "info") == .info, "case-insensitive")
+        #expect(Severity(label: nil) == .none && Severity(label: "") == .none, "missing severity")
+        #expect(Severity(label: "weird") == .warning, "unknown but present counts as warning")
+        #expect(Severity.critical < .warning && Severity.info < Severity.none, "worst sorts first")
+    }
+
+    @Test("Alert URLs and request headers") func urls() {
+        #expect(prod.alertsURL()?.absoluteString == "https://prom.example.com/api/v1/alerts", "prometheus path, trailing slash dropped")
+        #expect(lab.alertsURL()?.absoluteString == "https://mimir.example.com/prometheus/api/v1/alerts", "mimir url that already ends in /prometheus")
+        let mimir = Source(kind: .mimir, url: "https://mimir.example.com")
+        #expect(mimir.alertsURL()?.absoluteString == "https://mimir.example.com/prometheus/api/v1/alerts", "mimir prefix added")
+        #expect(Source(kind: .grafana, url: "https://g.example.com").alertsURL()?.path == "/api/alertmanager/grafana/api/v2/alerts", "grafana path")
+        #expect(Source(url: "prom.example.com").alertsURL() == nil, "scheme required")
+        #expect(Source(url: "").alertsURL() == nil, "empty url")
+
+        #expect(lab.request(credentials: Credentials())?.value(forHTTPHeaderField: "X-Scope-OrgID") == "lab", "tenant header")
+        #expect(prod.request(credentials: Credentials())?.value(forHTTPHeaderField: "Authorization") == nil, "no auth by default")
+        var bearer = prod; bearer.auth = .bearer
+        #expect(bearer.request(credentials: Credentials(token: "t0k"))?.value(forHTTPHeaderField: "Authorization") == "Bearer t0k", "bearer")
+        var basic = prod; basic.auth = .basic; basic.username = "me"
+        #expect(basic.request(credentials: Credentials(password: "pw"))?.value(forHTTPHeaderField: "Authorization") == "Basic bWU6cHc=", "basic")
+        var tenantOnPrometheus = prod; tenantOnPrometheus.orgID = "x"
+        #expect(tenantOnPrometheus.request(credentials: Credentials())?.value(forHTTPHeaderField: "X-Scope-OrgID") == nil, "tenant only for Mimir")
+    }
+
+    @Test("Prometheus and Grafana parsing") func parsing() throws {
+        let prometheus = Data("""
+        {"status":"success","data":{"alerts":[
+          {"labels":{"alertname":"DiskSpaceLow","severity":"warning","instance":"postgres-02"},"annotations":{"summary":"Disk at 91%"},
+           "state":"firing","activeAt":"2027-01-15T07:52:00.60602144+01:00","value":"1e+00"},
+          {"labels":{"alertname":"HighMemoryUsage","severity":"critical","instance":"api-server-01","job":"node"},"annotations":{},
+           "state":"firing","activeAt":"2027-01-15T06:37:00Z"},
+          {"labels":{"alertname":"Pending"},"annotations":{},"state":"pending","activeAt":"2027-01-15T07:59:00Z"}
+        ]}}
+        """.utf8)
+        let alerts = try AlertParser.prometheus(prometheus)
+        try #require(alerts.count == 2, "pending alerts are not firing")
+        #expect(alerts[0].name == "HighMemoryUsage" && alerts[0].severity == .critical, "critical first")
+        #expect(alerts[0].target == "api-server-01", "instance is the target")
+        #expect(alerts[1].summary == "Disk at 91%", "summary annotation")
+        #expect(alerts[1].activeAt != nil, "nanosecond timestamps parse")
+        #expect(try alerts[0].id != alerts[1].id && alerts[0].id == AlertParser.prometheus(prometheus)[0].id, "ids stable and distinct")
+
+        #expect(AlertParser.parseDate("0001-01-01T00:00:00Z") == nil, "Go zero time is unknown")
+        #expect(AlertParser.parseDate("2027-01-15T06:37:00.5Z") != nil, "short fractions")
+
+        let grafana = Data("""
+        [{"labels":{"alertname":"NodeExporterDown","grafana_folder":"Homelab"},"annotations":{"description":"down"},
+          "startsAt":"2027-01-15T07:55:00Z","fingerprint":"abc123","generatorURL":"https://g.example.com/alerting/grafana/x/view",
+          "status":{"state":"active"}},
+         {"labels":{"alertname":"Silenced"},"startsAt":"2027-01-15T07:55:00Z","status":{"state":"suppressed"}}]
+        """.utf8)
+        let fromGrafana = try AlertParser.alertmanagerV2(grafana)
+        #expect(fromGrafana.count == 1 && fromGrafana[0].id == "abc123", "only active Grafana alerts, fingerprint as id")
+        #expect(fromGrafana[0].url?.hasPrefix("https://g.example.com") == true && fromGrafana[0].target == "Homelab", "link and folder")
+
+        do { _ = try AlertParser.prometheus(Data("<html>".utf8)); Issue.record("html must fail") }
+        catch { #expect(error as? FetchError == .unexpectedResponse, "html is an unexpected response") }
+    }
+
+    @Test("Status health and text") func status() {
+        #expect(Status(snapshot: nil, now: now).health == .unavailable, "no file")
+        #expect(Status(snapshot: Snapshot(), now: now).health == .unconfigured, "no sources")
+        #expect(Status(snapshot: snapshot([SourceSnapshot(source: prod)]), now: now).health == .loading, "never checked")
+        #expect(Status(snapshot: snapshot([ok(prod), ok(lab)]), now: now).health == .healthy, "all clear")
+
+        let firing = Status(snapshot: snapshot([ok(prod, [critical, warning]), ok(lab)]), now: now)
+        #expect(firing.health == .firing && firing.firing == 2 && firing.worst == .critical, "firing")
+        #expect(firing.headline == "2 firing" && firing.compact == "2", "firing text")
+
+        // The rule the brand insists on: never "0 firing" while a source is unverified.
+        let partial = Status(snapshot: snapshot([ok(prod), failed(lab, [warning])]), now: now)
+        #expect(partial.health == .partial && partial.headline == "1 firing · 1 offline", "partial keeps cached alerts and says so")
+        #expect(partial.detail(now: now) == "Last checked 10s ago · 1 source unreachable", "partial detail")
+        #expect(Status(snapshot: snapshot([failed(prod), failed(lab)]), now: now).health == .offline, "all failed")
+
+        let stale = Status(snapshot: snapshot([ok(prod, [critical])], checked: -600), now: now)
+        #expect(stale.health == .stale && stale.headline == "1 cached · stale" && stale.compact == "?", "stale beats firing")
+        #expect(Status(snapshot: snapshot([ok(prod)], checked: -119), now: now).health == .healthy, "2 minutes grace for fast intervals")
+        #expect(Status(snapshot: snapshot([ok(prod)]), now: now).detail(now: now) == "Last checked 10s ago · 1 source healthy", "healthy detail")
+    }
+
+    @Test("Durations and relative times") func format() {
+        #expect(Format.duration(20) == "1m" && Format.duration(23 * 60) == "23m", "minutes")
+        #expect(Format.duration(2 * 3600 + 5 * 60) == "2h 5m" && Format.duration(3600) == "1h", "hours")
+        #expect(Format.duration(3 * 86400 + 4 * 3600) == "3d 4h", "days")
+        #expect(Format.ago(now, now: now) == "just now" && Format.ago(now.addingTimeInterval(-12), now: now) == "12s ago", "ago")
+        #expect(Format.ago(now.addingTimeInterval(-720), now: now) == "12m ago", "minutes ago")
+    }
+
+    @Test("CLI renderers") func render() throws {
+        let snap = snapshot([ok(prod, [critical, warning]), failed(lab)])
+        let text = Render.alerts(snap, style: .init(color: false), now: now)
+        #expect(text.hasPrefix("2 firing · 1 offline  (2 sources)\n"), "alerts headline")
+        #expect(text.contains("  production  2 firing\n    ● HighMemoryUsage  api-server-01 · 23m\n"), "aligned row")
+        #expect(text.contains("homelab  offline · Timed out after 10s"), "offline source")
+        #expect(!text.contains("\u{1b}["), "no color codes when color is off")
+        #expect(Render.alerts(snap, filter: AlertFilter(minimum: .critical), style: .init(color: false), now: now).contains("DiskSpaceLow") == false, "severity filter")
+        #expect(Render.alerts(snap, source: "nope", style: .init(color: false), now: now).hasPrefix("No source named"), "unknown source")
+
+        #expect(Render.starship(snapshot([ok(prod)]), now: now) == "", "starship hides when healthy")
+        #expect(Render.plain(snap, now: now) == "2", "plain count")
+
+        let waybar = try JSONSerialization.jsonObject(with: Data(Render.waybar(snap, now: now).utf8)) as? [String: String]
+        #expect(waybar?["class"] == "partial" && waybar?["text"] == "2!", "waybar json")
+
+        let xbar = Render.xbar(snapshot([ok(prod, [Alert(id: "x", name: "A|B", severity: .info, url: "https://x")])]), cli: "/bin/velto", now: now)
+        #expect(xbar.hasPrefix("1 | sfimage=flame\n---\n1 firing"), "xbar title")
+        #expect(xbar.contains("● A¦B") && xbar.contains("href=https://x"), "xbar escapes pipes and links rows")
+
+        let json = try JSONSerialization.jsonObject(with: Data(Render.json(snap, now: now).utf8)) as? [String: Any]
+        #expect(json?["status"] as? String == "partial" && json?["firing"] as? Int == 2, "json summary")
+    }
+}

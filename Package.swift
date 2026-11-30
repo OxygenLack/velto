@@ -14,6 +14,6 @@ let package = Package(
         .target(name: "VeltoCore"),
         .executableTarget(name: "VeltoApp", dependencies: ["VeltoCore"]),
         .executableTarget(name: "velto", dependencies: ["VeltoCore"], path: "Sources/VeltoCLI"),
-        .executableTarget(name: "VeltoChecks", dependencies: ["VeltoCore"], path: "Checks"),
+        .testTarget(name: "VeltoTests", dependencies: ["VeltoCore"]),
     ]
 )

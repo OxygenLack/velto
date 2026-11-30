@@ -1,7 +1,8 @@
 import Foundation
 
 public enum SourceKind: String, Codable, CaseIterable, Sendable {
-    case prometheus, mimir, grafana, alertmanager, probes
+    // New kinds go at the end: the raw values are what config.json stores.
+    case prometheus, mimir, grafana, alertmanager, probes, thisMac, statuspage, uptimeKuma, gatus, healthchecks, pagerduty, docker, githubActions, gitlab, loki
 
     public var label: String {
         switch self {
@@ -10,19 +11,29 @@ public enum SourceKind: String, Codable, CaseIterable, Sendable {
         case .grafana: "Grafana Alerting"
         case .alertmanager: "Alertmanager"
         case .probes: "Probes"
+        case .thisMac: "This Mac"
+        case .statuspage: "Status page"
+        case .uptimeKuma: "Uptime Kuma"
+        case .gatus: "Gatus"
+        case .healthchecks: "Healthchecks.io"
+        case .pagerduty: "PagerDuty"
+        case .docker: "Docker"
+        case .githubActions: "GitHub Actions"
+        case .gitlab: "GitLab"
+        case .loki: "Grafana Loki"
         }
     }
 
     /// Kinds that answer the Alertmanager v2 API, where Velto can create silences.
     public var canSilence: Bool { self == .grafana || self == .alertmanager }
 
-    /// Kinds that send `X-Scope-OrgID`: Mimir's ruler and Mimir's (or Cortex's) Alertmanager.
-    public var usesTenant: Bool { self == .mimir || self == .alertmanager }
+    /// Kinds that send `X-Scope-OrgID`: Mimir's and Loki's rulers and Mimir's (or Cortex's) Alertmanager.
+    public var usesTenant: Bool { self == .mimir || self == .loki || self == .alertmanager }
 }
 
 public enum AuthMethod: String, Codable, CaseIterable, Sendable {
-    /// `bearer` and `basic` keep their secret in the Keychain, never in the config file.
-    case none, bearer, command, basic
+    /// `bearer`, `basic` and `apiKey` keep their secret in the Keychain, never in the config file.
+    case none, bearer, command, basic, apiKey
 
     public var label: String {
         switch self {
@@ -30,6 +41,7 @@ public enum AuthMethod: String, Codable, CaseIterable, Sendable {
         case .bearer: "Bearer token"
         case .command: "Token command"
         case .basic: "Username and password"
+        case .apiKey: "API key"
         }
     }
 }
@@ -39,7 +51,7 @@ public struct Source: Codable, Identifiable, Hashable, Sendable {
     public var name: String
     public var kind: SourceKind
     public var url: String
-    /// Mimir tenant, sent as X-Scope-OrgID.
+    /// Mimir or Loki tenant, sent as X-Scope-OrgID.
     public var orgID: String
     public var auth: AuthMethod
     public var username: String
@@ -56,17 +68,34 @@ public struct Source: Codable, Identifiable, Hashable, Sendable {
     public var watchTargets: Bool
     /// HTTP, TCP, TLS and DNS checks for a `.probes` source.
     public var probes: [Probe]
+    /// Which local metrics a `.thisMac` source watches, and their thresholds.
+    public var thisMac: ThisMacSettings
+    /// Docker context for a `.docker` source; empty uses the current one.
+    public var dockerContext: String
+    /// Repositories a CI source watches: `owner/repo` or `group/sub/project`, optionally `@branch`.
+    public var repos: [String]
+    /// Off keeps the source and its settings but stops checking it, like unchecking an account in Mail.
+    public var enabled: Bool
+    /// Which of this source's alerts may notify. Counts and the menu are never affected.
+    public var notify: NotifyLevel
 
     public init(id: UUID = UUID(), name: String = "", kind: SourceKind = .prometheus, url: String = "",
                 orgID: String = "", auth: AuthMethod = .none, username: String = "", tokenCommand: String = "",
                 skipTLSVerify: Bool = false, linkURL: String = "", requires: NetworkCondition? = nil,
-                queries: [PinnedQuery] = [], watchTargets: Bool = false, probes: [Probe] = []) {
+                queries: [PinnedQuery] = [], watchTargets: Bool = false, probes: [Probe] = [],
+                thisMac: ThisMacSettings = ThisMacSettings(), dockerContext: String = "",
+                repos: [String] = [], enabled: Bool = true, notify: NotifyLevel = .all) {
         self.id = id; self.name = name; self.kind = kind; self.url = url; self.orgID = orgID; self.auth = auth
         self.username = username; self.tokenCommand = tokenCommand; self.skipTLSVerify = skipTLSVerify; self.linkURL = linkURL
         self.requires = requires
         self.queries = queries
         self.watchTargets = watchTargets
         self.probes = probes
+        self.thisMac = thisMac
+        self.dockerContext = dockerContext
+        self.repos = repos
+        self.enabled = enabled
+        self.notify = notify
     }
 
     // Every field but id is optional on disk, so a hand-edited or older config still loads.
@@ -87,9 +116,67 @@ public struct Source: Codable, Identifiable, Hashable, Sendable {
         queries = try c.decodeIfPresent([PinnedQuery].self, forKey: .queries) ?? []
         watchTargets = try c.decodeIfPresent(Bool.self, forKey: .watchTargets) ?? false
         probes = try c.decodeIfPresent([Probe].self, forKey: .probes) ?? []
+        thisMac = try c.decodeIfPresent(ThisMacSettings.self, forKey: .thisMac) ?? ThisMacSettings()
+        dockerContext = try c.decodeIfPresent(String.self, forKey: .dockerContext) ?? ""
+        repos = try c.decodeIfPresent([String].self, forKey: .repos) ?? []
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        notify = try c.decodeIfPresent(NotifyLevel.self, forKey: .notify) ?? .all
     }
 
-    public var displayName: String { name.isEmpty ? (URL(string: url)?.host ?? (kind == .probes ? "Probes" : "Untitled")) : name }
+    public var displayName: String { name.isEmpty ? (URL(string: url)?.host ?? (kind.needsURL ? "Untitled" : kind.label)) : name }
+}
+
+/// One local metric: on or off, and where it turns warn and crit.
+public struct MetricSetting: Codable, Hashable, Sendable {
+    public var enabled: Bool
+    public var warn: Double?
+    public var crit: Double?
+
+    public init(_ enabled: Bool = true, warn: Double? = nil, crit: Double? = nil) {
+        self.enabled = enabled; self.warn = warn; self.crit = crit
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        warn = try c.decodeIfPresent(Double.self, forKey: .warn)
+        crit = try c.decodeIfPresent(Double.self, forKey: .crit)
+    }
+
+    /// Strictly past a threshold is bad, like pinned queries.
+    public func state(_ value: Double, badWhen direction: PinnedQuery.Direction) -> CheckState {
+        PinnedQuery(unit: .percent, direction: direction, warn: warn, crit: crit).evaluate(value).0
+    }
+}
+
+/// What a This Mac source watches. Memory pressure and thermal state use macOS's own levels, so they
+/// only have a switch.
+public struct ThisMacSettings: Codable, Hashable, Sendable {
+    public var cpu: MetricSetting
+    public var memory: Bool
+    public var disk: MetricSetting
+    public var thermal: Bool
+    public var battery: MetricSetting
+
+    public static let defaultCPU = MetricSetting(true, warn: 85, crit: 95)
+    public static let defaultDisk = MetricSetting(true, warn: 15, crit: 5)
+    public static let defaultBattery = MetricSetting(true, warn: 20, crit: 10)
+
+    public init(cpu: MetricSetting = defaultCPU, memory: Bool = true, disk: MetricSetting = defaultDisk, thermal: Bool = true,
+                battery: MetricSetting = defaultBattery) {
+        self.cpu = cpu; self.memory = memory; self.disk = disk; self.thermal = thermal; self.battery = battery
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        cpu = try c.decodeIfPresent(MetricSetting.self, forKey: .cpu) ?? Self.defaultCPU
+        memory = try c.decodeIfPresent(Bool.self, forKey: .memory) ?? true
+        disk = try c.decodeIfPresent(MetricSetting.self, forKey: .disk) ?? Self.defaultDisk
+        thermal = try c.decodeIfPresent(Bool.self, forKey: .thermal) ?? true
+        battery = try c.decodeIfPresent(MetricSetting.self, forKey: .battery) ?? Self.defaultBattery
+    }
+
+    public var anyEnabled: Bool { cpu.enabled || memory || disk.enabled || thermal || battery.enabled }
 }
 
 /// When a source may be checked. Unmet means "paused": the corporate stack is not down, you're at home.
@@ -122,14 +209,31 @@ public struct Config: Codable, Equatable, Sendable {
     /// Local snoozes. Velto only; nothing is sent upstream.
     public var mutes: [Mute]
     public var quietHours: QuietHours?
+    /// Only alerts at this severity or worse notify; `.none` notifies for every alert.
+    public var notifyMinimum: Severity
+    /// "Pause notifications for 1 hour": a one-off do-not-disturb, separate from the daily quiet hours.
+    public var notificationsPausedUntil: Date?
+    /// Notify when a source stays unreachable for two checks in a row, and when it comes back.
+    public var notifyOffline: Bool
+    /// Re-notify for critical alerts still firing after this many minutes. Nil never reminds.
+    public var remindMinutes: Int?
+    public var sound: NotifySound
+
+    public static let remindChoices = [30, 60, 240]
 
     public init(refreshSeconds: Int = 30, sources: [Source] = [], notifyResolved: Bool = false, mutes: [Mute] = [],
-                quietHours: QuietHours? = nil) {
+                quietHours: QuietHours? = nil, notifyMinimum: Severity = .none, notificationsPausedUntil: Date? = nil,
+                notifyOffline: Bool = false, remindMinutes: Int? = nil, sound: NotifySound = .critical) {
         self.refreshSeconds = refreshSeconds
         self.sources = sources
         self.notifyResolved = notifyResolved
         self.mutes = mutes
         self.quietHours = quietHours
+        self.notifyMinimum = notifyMinimum
+        self.notificationsPausedUntil = notificationsPausedUntil
+        self.notifyOffline = notifyOffline
+        self.remindMinutes = remindMinutes
+        self.sound = sound
     }
 
     public init(from decoder: Decoder) throws {
@@ -139,6 +243,11 @@ public struct Config: Codable, Equatable, Sendable {
         notifyResolved = try c.decodeIfPresent(Bool.self, forKey: .notifyResolved) ?? false
         mutes = try c.decodeIfPresent([Mute].self, forKey: .mutes) ?? []
         quietHours = try c.decodeIfPresent(QuietHours.self, forKey: .quietHours)
+        notifyMinimum = try c.decodeIfPresent(Severity.self, forKey: .notifyMinimum) ?? .none
+        notificationsPausedUntil = try c.decodeIfPresent(Date.self, forKey: .notificationsPausedUntil)
+        notifyOffline = try c.decodeIfPresent(Bool.self, forKey: .notifyOffline) ?? false
+        remindMinutes = try c.decodeIfPresent(Int.self, forKey: .remindMinutes).map { max(5, $0) }
+        sound = try c.decodeIfPresent(NotifySound.self, forKey: .sound) ?? .critical
     }
 }
 

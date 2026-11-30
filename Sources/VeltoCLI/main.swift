@@ -171,7 +171,7 @@ func doctor() {
         for source in config.sources {
             let state = snapshot?.sources.first { $0.id == source.id }
             var ok: Bool? = state?.lastAttempt == nil ? nil : state?.error == nil
-            var line = "\(source.displayName) · \(source.kind.label) · \(source.url)"
+            var line = "\(source.displayName) · \(source.kind.label)" + (source.kind.needsURL ? " · \(source.url)" : "")
             if let reason = state?.pausedReason { ok = nil; line += style.muted(" · paused · \(reason)") }
             else if let state, let error = state.error { line += "\n      " + style.critical(error) }
             else if let at = state?.lastSuccess { line += style.muted(" · ok \(Format.ago(at))") }

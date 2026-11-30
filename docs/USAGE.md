@@ -16,19 +16,85 @@ Allow Velto notifications in macOS System Settings if you want to be notified wh
 | Grafana Mimir | `/prometheus/api/v1/alerts` (tenant sent as `X-Scope-OrgID`) |
 | Grafana Alerting | `/api/alertmanager/grafana/api/v2/alerts` |
 | Alertmanager | `/api/v2/alerts` (standalone, e.g. `https://alertmanager.example.com`) |
+| Grafana Loki | `/prometheus/api/v1/alerts` for firing ruler alerts, plus a **Ready** check from `/ready` (tenant sent as `X-Scope-OrgID`; username and password or bearer token). A gateway that hides `/ready` leaves the check unknown, not critical |
 | Mimir Alertmanager | type Alertmanager with `https://mimir.example.com/alertmanager`; tenant sent as `X-Scope-OrgID` |
+| Status page | `/api/v2/summary.json` of any Atlassian Statuspage, e.g. `https://www.githubstatus.com` |
+| Uptime Kuma | `/metrics` (Kuma 1.21 or later, API key): down monitors are critical, pending ones warnings |
+| Gatus | `/api/v1/endpoints/statuses` (no auth or username and password): an endpoint whose newest result failed is critical |
+| Healthchecks.io | `/api/v3/checks/` (API key; read-only keys work): down is critical, late (grace) is a warning. Defaults to `https://healthchecks.io`; self-hosted works |
+| PagerDuty | `/incidents` (read-only API key): triggered high urgency is critical, triggered low urgency a warning, acknowledged is info. EU accounts use `https://api.eu.pagerduty.com` |
 
-**Also works:** the Loki ruler (type Grafana Mimir with the Loki URL; Velto reads `/prometheus/api/v1/alerts`), and vmalert or Thanos Ruler (type Prometheus).
+**Status pages:** choose **Add Source → Status Page** for GitHub, Cloudflare, OpenAI, Claude, Atlassian, Vercel, DigitalOcean, Discord, npm or Docker, or paste any Statuspage address (an incident link works too). Each open incident is an alert: critical or major impact is critical, minor is a warning, none is info, and Open goes to the incident. A component in partial or major outage that no incident mentions yet is an alert too; when two or more components of one group are affected, they show as one alert (`Asia · 12 components in partial outage`). Maintenance and degraded performance are ignored.
+
+**Also works:** vmalert or Thanos Ruler (type Prometheus).
 
 **Silence upstream:** for Alertmanager and Grafana Alerting sources, right-click an alert → Silence Upstream (1 hour, 4 hours, until 09:00 tomorrow). The silence matches the alert's exact label set, is created by your macOS user name with the comment "Silenced from Velto", and can be undone for 10 seconds. Prometheus and Mimir rulers don't know which Alertmanager routes their alerts, so the action isn't offered there; use a local snooze instead.
 
-Authentication can be a bearer token, a token command (for example `az account get-access-token --query accessToken -o tsv`, run in your login shell before each check), or username and password. Tokens and passwords are stored in your Keychain, never in the config file.
+Authentication can be a bearer token, a token command (for example `az account get-access-token --query accessToken -o tsv`, run in your login shell before each check), username and password, or an API key. Each source type offers only the methods its service supports, and API keys are sent the way that service expects. Tokens, passwords and keys are stored in your Keychain, never in the config file. Next to each key field, **Get a key** opens the page where you create one.
+
+**Uptime Kuma:** create a key in Kuma under Settings → API Keys. Creating the first API key permanently turns off password access to `/metrics`, so anything else that scraped it with your password needs a key too. Up, maintenance and group monitors are ignored.
+
+**PagerDuty:** create a key under Integrations → API Access Keys and tick Read-only. Velto shows the 100 newest open incidents. Opsgenie isn't supported because its REST API shuts down on 2027-04-05, and Grafana OnCall OSS was archived in March 2026.
+
+**Gatus:** only basic auth is supported. Gatus's OIDC login needs a browser, which a menu bar poller can't do.
 
 ## Metric checks and probes
 
 In a Prometheus or Grafana Mimir source, open **Pinned queries** and choose **Add Query** to run an instant PromQL query on every refresh. Set warning and critical thresholds. A breach counts as firing, and a missing result appears as **no data**.
 
 Choose **Probes** as the source type to check services directly. Use **Add Probe** to configure each check. A failing probe counts as firing.
+
+| Probe | Target | Healthy | Firing |
+|---|---|---|---|
+| HTTP | a full URL | status 200–399 (or your range) | any other status, or no answer |
+| TCP port | `host:port` | the port accepts a connection | closed or no answer within 5 s |
+| TLS certificate | `host` or `host:port` | more than 14 days left | warning under 14 days, critical under 7 or untrusted |
+| DNS | a host name | it resolves | it doesn't |
+| Ping | a host or address | all 3 echo requests answered | some lost (warning), all lost (critical) |
+| SSH | `host` or `host:port` (22) | an `SSH-` banner within 5 s; shows the server version | no banner, or the port is closed |
+
+Ping needs no root: it uses macOS's unprivileged ICMP sockets.
+
+## This Mac
+
+Choose **This Mac** under **Add Source → Suggested**, or as the source type, to watch the Mac Velto runs on. It needs no URL or credentials.
+
+| Check | Healthy | Warning and critical |
+|---|---|---|
+| CPU | at or below the thresholds | above warn (85 %) or crit (95 %) |
+| Memory pressure | normal | macOS's own warning and critical levels |
+| Disk free (`/`) | at or above the thresholds | below warn (15 %) or crit (5 %) |
+| Thermal state | nominal or fair | serious (warning), critical |
+| Battery | at or above the thresholds, or on power | below warn (20 %) or crit (10 %) on battery power; "Service recommended" warns |
+
+Each check has a switch, and CPU, disk and battery have editable thresholds. CPU is the average since the previous check (the first check samples for one second), so a short compile spike doesn't fire but sustained load does. When CPU or memory pressure is in warning or critical, the check names the three busiest processes. Macs without a battery have no battery check. Disk free counts purgeable space as available, like Finder.
+
+## Docker
+
+Choose **Docker** under **Add Source → Suggested** (it appears when Velto finds the `docker` CLI), or as the source type. Velto runs `docker ps` in your login shell, so Docker Desktop, OrbStack, Colima, Podman's Docker shim and remote hosts through `docker context` all work. Leave **Context** empty for the current one.
+
+Critical alerts:
+
+- a running container marked `(unhealthy)`
+- a `restarting` or `dead` container
+- a container that exited with an error while something meant it to run: it belongs to a Compose project or has a restart policy other than `no`
+
+Exits from `docker stop` or Ctrl-C (codes 143 and 130) are ignored, and code 137 only counts when the container ran out of memory. A container you started once with `docker run` that exits is not an alert.
+
+If the CLI is missing the source shows `docker not found · install Docker or OrbStack`; if the engine is stopped, `Docker isn't running`.
+
+## CI
+
+**GitHub Actions** and **GitLab** sources watch your default branches. For each repository, the newest finished run of each GitHub workflow (or the newest GitLab pipeline) decides: if it failed, that's a critical alert that opens the run, and the next green run resolves it. Cancelled and skipped runs don't count.
+
+Setup takes a click when the CLI is signed in: with `gh` logged in, **Add Source → Suggested** shows **GitHub Actions · signed in as you**. It uses `gh auth token` as its token command, so Velto never stores the token. The repository checklist opens right away; tick the repos and press **Add**. GitLab appears when `glab` has a gitlab.com token.
+
+- **Repositories:** paste a repo URL, a clone URL, a link to a workflow or pipeline page, or type `owner/repo` (`group/sub/project` on GitLab). Add `@branch` to watch a branch other than the default. **Add from Your Repositories** lists your 30 most recently active ones.
+- **Tokens:** GitHub needs a token, either the `gh` suggestion or a fine-grained token with **Actions: Read-only** and **Metadata: Read-only** on the watched repos. GitLab takes an API key, bearer token or token command with the `read_api` scope.
+- **Rate limits:** after the first check, Velto makes one request per repository per check. Ten repositories at the default 30 seconds is 1,200 requests an hour, inside GitHub's 5,000.
+- **Self-hosted:** for GitHub Enterprise set the URL to `https://<host>/api/v3`; for self-hosted GitLab use its address.
+
+A repository that can't be read (renamed, no access) shows as an unknown check with the reason; the other repositories keep working.
 
 ## Alert context
 
@@ -55,6 +121,37 @@ Right-click an alert to snooze it, or every alert with its name in that source, 
 
 Quiet hours (Settings) pause notifications during a time window, optionally letting critical alerts through. Counts and status lines are unaffected.
 
+**Snooze everything at once:** the bell in the menu, the Alerts page's **Snooze All** and right-clicking a source in the menu snooze every firing alert for the same three durations. Settings → **Snoozed** lists active snoozes with Unsnooze buttons.
+
+## Notifications
+
+Velto notifies when an alert starts firing. Settings → Notifications tunes what reaches you; none of it changes counts, the menu or status lines.
+
+- **Only for:** all alerts, warning and critical, or critical only. Alerts without a severity always notify.
+- **Per source:** each source's editor has **Notify for**: all alerts, critical only, or off.
+- **Sound:** for critical alerts (default), every notification, or never.
+- **Reminders:** re-notify every 30 minutes, hour or 4 hours while a critical alert keeps firing. Counting restarts when Velto launches.
+- **Resolved:** optional "Resolved" notices say how long the alert fired. A resolved alert's firing notification is removed from Notification Center either way.
+- **Unreachable sources:** optional notice after two failed checks in a row, and another when the source is back.
+- **Pause notifications:** a one-off break for 1 hour, 4 hours or until 09:00 tomorrow, from the bell in the menu, the window header or the right-click menu. The menu shows `Notifications paused until 14:00 · Resume`.
+- **Actions:** alert notifications offer Snooze 1 Hour, Snooze 4 Hours and Snooze Until Tomorrow, plus **Open in Browser** when the alert has a link or runbook. A summary of more than three alerts offers Snooze All 1 Hour and Pause Notifications 1 Hour.
+- **Send Test Notification** checks that macOS lets Velto through. If notifications are blocked, Settings says so with a link to System Settings.
+
+## Shortcuts and quick actions
+
+- **Right-click** (or Control-click) the menu bar icon for Check Now, Snooze All Firing, Pause Notifications, Open Velto, Add Source, Settings and Quit.
+- **⌃⌥V** opens the menu from any app once turned on in Settings → General.
+- In the menu: **⌘R** checks now, **⌘O** opens the window, **⌘N** adds a source, **←** goes back. The slider icon on a source page opens its editor.
+- In the window: **⌘1** to **⌘4** switch pages, **⌘N** adds a source, **⌘F** searches alerts and history, **⌘[** goes back from a source.
+- Settings → General → **Show count in the menu bar** off leaves only the icon.
+
+## Managing sources
+
+- **Turn a source off** with its switch on the Sources page or in its editor. It keeps its settings, token and snoozes and simply stops being checked. Removing a source asks first, and offers turning it off instead.
+- **Duplicate** a source (editor header or right-click) for another tenant or environment; the stored token is copied too.
+- **Reorder** with Move Up and Move Down in the right-click menu. The order applies to the menu and `velto alerts`.
+- **Backup:** Settings → Backup exports sources as JSON and imports them on another Mac. Tokens and passwords stay in the Keychain and aren't exported; an import skips sources you already have and also accepts a `config.json`.
+
 ## Work and home
 
 A source can be set to check only on the corporate network (Source → Only check when): **Connected to a VPN** (any utun, ppp or ipsec tunnel with a routable address) or **This host resolves** (an internal name, the most reliable test with split DNS). When the condition isn't met, the source shows `Paused · VPN required`: it isn't polled, isn't counted as offline, and its cached alerts aren't counted or shown as current. Velto re-checks within seconds when the network changes.
@@ -63,6 +160,8 @@ A source can be set to check only on the corporate network (Source → Only chec
 
 Velto keeps 7 days of fire and resolve events (at most 5,000) in `history.jsonl` next to the snapshot. An alert that started firing 3 or more times in the last hour is marked `⟳ 4× in 1h`. The window's Alerts page has a History tab for the last 24 hours; `velto history` prints it in the terminal.
 
+
+The History tab shows the last 24 hours or 7 days, with a per-day count of fires and resolves, and shares the search field with the Firing tab.
 ## Pinned queries
 
 Prometheus and Mimir sources can watch PromQL values without an alert rule (Source → Pinned queries). Each query has a unit, a side that is bad (above or below) and optional warn and crit thresholds; a value strictly past a threshold counts as firing. An empty result shows `no data` and is never treated as healthy. A broken query marks only its own check, not the whole source. `velto checks` lists every check, healthy ones too.

@@ -15,6 +15,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private var subscriptions = Set<AnyCancellable>()
     private var clock: Timer?
     private let network = NetworkGate()
+    private lazy var hotKey = HotKey { [weak self] in self?.togglePopover() }
+    static let menuBarCountKey = "menuBarCount"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -24,13 +26,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         statusItem.button?.image = Theme.menuBarColorImage
         statusItem.button?.imagePosition = .imageLeading
         statusItem.button?.target = self
-        statusItem.button?.action = #selector(togglePopover)
+        statusItem.button?.action = #selector(statusItemClicked)
+        // Right-click (or Control-click) opens a quick menu instead of the popover.
+        statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
 
         let actions = MenuActions(
             refresh: { [weak self] in self?.monitor.refresh() },
             settings: { [weak self] add in self?.popover.performClose(nil); self?.showWindow(.settings, addSource: add) },
             open: { [weak self] url in self?.popover.performClose(nil); NSWorkspace.shared.open(url) },
-            quit: { NSApp.terminate(nil) })
+            quit: { NSApp.terminate(nil) },
+            window: { [weak self] pane in self?.popover.performClose(nil); self?.showWindow(pane, addSource: false) },
+            edit: { [weak self] id in
+                guard let self else { return }
+                popover.performClose(nil)
+                navigation.sourcePath = [id]
+                showWindow(.sources, addSource: false)
+            })
         // A system popover: the arrow, the material (Liquid Glass on macOS 26), Esc and outside-click
         // dismissal all come from AppKit, so it behaves like every other menu-bar extra.
         let hosting = NSHostingController(rootView: MenuView(monitor: monitor, router: router, actions: actions))
@@ -43,7 +54,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         monitor.$snapshot.sink { [weak self] snapshot in self?.updateStatusItem(snapshot) }.store(in: &subscriptions)
         monitor.onNewAlerts = { [weak self] alerts in self?.notifier.post(alerts) }
         monitor.onResolvedAlerts = { [weak self] alerts in self?.notifier.postResolved(alerts) }
+        monitor.onEndedAlerts = { [weak self] alerts in self?.notifier.withdraw(alerts) }
+        monitor.onReminders = { [weak self] alerts in self?.notifier.postReminders(alerts) }
+        monitor.onOutages = { [weak self] down, up in self?.notifier.postOutages(down: down, up: up) }
+        notifier.config = { [weak self] in self?.monitor.config ?? Config() }
         notifier.onOpen = { [weak self] id in self?.showPopover(on: .source(id)) }
+        notifier.onPause = { [weak self] until in self?.monitor.pauseNotifications(until: until) }
+        notifier.onSnoozeAll = { [weak self] until in self?.monitor.snoozeAll(until: until) }
         notifier.onSnooze = { [weak self] sourceID, alertID, name, until in
             guard let self else { return }
             let alert = monitor.snapshot.sources.first { $0.id == sourceID }?.alerts.first { $0.id == alertID }
@@ -63,6 +80,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             Task { @MainActor in self?.monitor.refresh() }
         }
 
+        // Settings toggles for the menu bar count and the global shortcut live in UserDefaults.
+        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.hotKey.apply()
+                self.map { $0.updateStatusItem($0.monitor.snapshot) }
+            }
+        }
+        hotKey.apply()
+
         network.onChange = { [weak self] in self?.monitor.networkChanged() }
         network.start()
         monitor.start()
@@ -78,7 +104,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         return false
     }
 
-    @objc private func togglePopover() {
+    @objc private func statusItemClicked() {
+        let event = NSApp.currentEvent
+        if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true { showQuickMenu() } else { togglePopover() }
+    }
+
+    private func togglePopover() {
         if popover.isShown { popover.performClose(nil) } else { showPopover(on: .root) }
     }
 
@@ -95,6 +126,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     @objc private func openSettings() { showWindow(.settings, addSource: false) }
     @objc private func checkNow() { monitor.refresh() }
+    @objc private func openWindow() { showWindow(nil, addSource: false) }
+    @objc private func addSource() { showWindow(.sources, addSource: true) }
+    @objc private func showPane(_ sender: NSMenuItem) { showWindow(Pane.allCases[sender.tag], addSource: false) }
+    @objc private func pauseNotifications(_ sender: NSMenuItem) {
+        monitor.pauseNotifications(until: sender.tag < 0 ? nil : Snooze.presets()[sender.tag].until)
+    }
+    @objc private func snoozeAllFiring() { monitor.snoozeAll(until: Snooze.presets()[0].until) }
+
+    /// The right-click menu: the everyday actions without opening anything.
+    private func showQuickMenu() {
+        let status = Status(snapshot: monitor.snapshot)
+        let menu = NSMenu()
+        let header = menu.addItem(withTitle: "Velto · \(status.headline)", action: nil, keyEquivalent: "")
+        header.isEnabled = false
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Check Now", action: #selector(checkNow), keyEquivalent: "r").target = self
+        if status.firing > 0 {
+            menu.addItem(withTitle: "Snooze All Firing for 1 Hour", action: #selector(snoozeAllFiring), keyEquivalent: "").target = self
+        }
+        menu.addItem(pauseMenuItem())
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Open Velto", action: #selector(openWindow), keyEquivalent: "o").target = self
+        menu.addItem(withTitle: "Add Source…", action: #selector(addSource), keyEquivalent: "n").target = self
+        menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit Velto", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        statusItem.menu = menu
+        statusItem.button?.performClick(nil)
+        statusItem.menu = nil
+    }
+
+    /// "Pause Notifications" with the snooze presets, or "Resume Notifications" while paused.
+    private func pauseMenuItem() -> NSMenuItem {
+        if let until = monitor.config.notificationsPausedUntil, until > Date() {
+            let item = NSMenuItem(title: "Resume Notifications (paused until \(Format.clock(until)))", action: #selector(pauseNotifications(_:)), keyEquivalent: "")
+            item.tag = -1
+            item.target = self
+            return item
+        }
+        let item = NSMenuItem(title: "Pause Notifications", action: nil, keyEquivalent: "")
+        let submenu = NSMenu()
+        for (index, preset) in Snooze.presets().enumerated() {
+            let entry = submenu.addItem(withTitle: preset.label, action: #selector(pauseNotifications(_:)), keyEquivalent: "")
+            entry.tag = index
+            entry.target = self
+        }
+        item.submenu = submenu
+        return item
+    }
 
     func popoverDidClose(_ notification: Notification) {
         statusItem.button?.highlight(false)
@@ -104,13 +184,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private func updateStatusItem(_ snapshot: Snapshot) {
         let status = Status(snapshot: snapshot)
         guard let button = statusItem.button else { return }
-        let text = status.compact
+        let showCount = UserDefaults.standard.object(forKey: Self.menuBarCountKey) as? Bool ?? true
+        let text = showCount ? status.compact : ""
         // Digits stay monospaced so the item doesn't jitter as the count changes.
         button.attributedTitle = NSAttributedString(string: text.isEmpty ? "" : " " + text, attributes: [
             .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .medium),
             .baselineOffset: 0.5,
         ])
-        button.toolTip = "Velto · \(status.headline)\n\(status.detail())"
+        let paused = monitor.config.notificationsPausedUntil.flatMap { $0 > Date() ? "\nNotifications paused until \(Format.clock($0))" : nil } ?? ""
+        button.toolTip = "Velto · \(status.headline)\n\(status.detail())" + paused
         button.setAccessibilityLabel("Velto, \(status.headline)")
         // Stale or unreachable dims the mark: the number shown is not current.
         button.appearsDisabled = status.health == .stale || status.health == .offline
@@ -155,6 +237,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         app.addItem(.separator())
         app.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
         app.addItem(withTitle: "Check Now", action: #selector(checkNow), keyEquivalent: "r").target = self
+        app.addItem(withTitle: "Add Source…", action: #selector(addSource), keyEquivalent: "n").target = self
         app.addItem(.separator())
         app.addItem(withTitle: "Hide Velto", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         app.addItem(withTitle: "Quit Velto", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -166,12 +249,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        let view = NSMenu(title: "View")
+        for (index, pane) in Pane.allCases.enumerated() {
+            let item = view.addItem(withTitle: pane.title, action: #selector(showPane(_:)), keyEquivalent: "\(index + 1)")
+            item.tag = index
+            item.target = self
+        }
         let window = NSMenu(title: "Window")
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         window.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         NSApp.windowsMenu = window
         let main = NSMenu()
-        for submenu in [app, edit, window] {
+        for submenu in [app, edit, view, window] {
             let item = NSMenuItem()
             item.submenu = submenu
             main.addItem(item)

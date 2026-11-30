@@ -6,7 +6,7 @@ import Security
 /// far from expiry, this name resolving.
 public struct Probe: Codable, Identifiable, Hashable, Sendable {
     public enum Kind: String, Codable, CaseIterable, Sendable {
-        case http, tcp, tls, dns
+        case http, tcp, tls, dns, ping, ssh
 
         public var label: String {
             switch self {
@@ -14,6 +14,8 @@ public struct Probe: Codable, Identifiable, Hashable, Sendable {
             case .tcp: "TCP port"
             case .tls: "TLS certificate"
             case .dns: "DNS"
+            case .ping: "Ping"
+            case .ssh: "SSH"
             }
         }
 
@@ -23,6 +25,8 @@ public struct Probe: Codable, Identifiable, Hashable, Sendable {
             case .tcp: "db.example.com:5432"
             case .tls: "example.com:443"
             case .dns: "example.com"
+            case .ping: "192.168.1.1"
+            case .ssh: "host.example.com:22"
             }
         }
     }
@@ -88,6 +92,20 @@ public struct Probe: Codable, Identifiable, Hashable, Sendable {
         return (text, port)
     }
 
+    /// Every reply is fine, some lost warns, none back is down.
+    public static func pingState(sent: Int, received: Int) -> CheckState {
+        received >= sent ? .ok : received > 0 ? .warn : .crit
+    }
+
+    /// "OpenSSH_9.6p1" from `SSH-2.0-OpenSSH_9.6p1 Ubuntu-3`; nil when it isn't an SSH banner.
+    public static func sshVersion(banner: String) -> String? {
+        let line = banner.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        guard line.hasPrefix("SSH-") else { return nil }
+        let parts = line.split(separator: "-", maxSplits: 2)
+        guard parts.count == 3, let software = parts[2].split(separator: " ").first else { return nil }
+        return String(software)
+    }
+
     func check(_ state: CheckState, _ display: String, value: Double? = nil, message: String? = nil) -> Check {
         Check(id: id.uuidString, name: displayName, value: value, display: display, state: state, message: message)
     }
@@ -137,6 +155,8 @@ public enum ProbeRunner {
         case .tcp: await tcp(probe)
         case .tls: await tls(probe, skipTLSVerify: skipTLSVerify)
         case .dns: await dns(probe)
+        case .ping: await ping(probe)
+        case .ssh: await ssh(probe)
         }
     }
 
@@ -237,6 +257,158 @@ public enum ProbeRunner {
         }
         return address.map { probe.check(.ok, $0) } ?? probe.check(.crit, "no answer", message: "\(host) did not resolve")
     }
+}
+
+extension ProbeRunner {
+    /// Three ICMP echo requests, 200 ms apart, each waiting up to 1 s. Uses an unprivileged ICMP datagram
+    /// socket, so it needs no root.
+    static func ping(_ probe: Probe, count: Int = 3) async -> Check {
+        let host = NetworkCondition.hostName(probe.target)
+        guard !host.isEmpty else { return probe.check(.unknown, "invalid target", message: "Use a host name or address, e.g. 192.168.1.1") }
+        let result: Result<[Double], PingError> = await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async { continuation.resume(returning: Pinger.run(host: host, count: count)) }
+        }
+        switch result {
+        case .failure(.resolve): return probe.check(.crit, "no answer", message: "\(host) did not resolve")
+        case .failure(.socket(let reason)): return probe.check(.unknown, "error", message: reason)
+        case .success(let times):
+            let loss = Int((Double(count - times.count) / Double(count) * 100).rounded())
+            let state = Probe.pingState(sent: count, received: times.count)
+            guard !times.isEmpty else { return probe.check(state, "100% loss", message: "No reply from \(host)") }
+            let average = times.reduce(0, +) / Double(times.count)
+            return probe.check(state, "\(Int(average.rounded())) ms · \(loss)% loss", value: average,
+                               message: loss > 0 ? "\(count - times.count) of \(count) lost" : nil)
+        }
+    }
+
+    /// Connects and reads the server's identification line, which every SSH server sends first.
+    static func ssh(_ probe: Probe, timeout: TimeInterval = 5) async -> Check {
+        guard let (host, port) = Probe.hostAndPort(probe.target, defaultPort: 22) else {
+            return probe.check(.unknown, "invalid target", message: "Use host or host:port, e.g. host.example.com:22")
+        }
+        enum Outcome { case closed, silent(Int), banner(String, Int) }
+        let start = Date()
+        let connected = Flag()
+        let connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
+        let outcome: Outcome = await withCheckedContinuation { continuation in
+            let once = Once()
+            connection.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    let ms = Int(Date().timeIntervalSince(start) * 1000)
+                    connected.set(ms)
+                    connection.receive(minimumIncompleteLength: 1, maximumLength: 256) { data, _, _, _ in
+                        let text = data.map { String(decoding: $0, as: UTF8.self) } ?? ""
+                        if once.claim() { continuation.resume(returning: text.isEmpty ? .silent(ms) : .banner(text, ms)) }
+                    }
+                case .failed, .waiting, .cancelled: if once.claim() { continuation.resume(returning: .closed) }
+                default: break
+                }
+            }
+            connection.start(queue: .global(qos: .utility))
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
+                if once.claim() { continuation.resume(returning: connected.value.map { .silent($0) } ?? .closed) }
+            }
+        }
+        connection.cancel()
+        switch outcome {
+        case .closed: return probe.check(.crit, "closed", message: "No connection to \(host):\(port)")
+        case .silent: return probe.check(.crit, "no banner", message: "\(host):\(port) sent no SSH banner within \(Int(timeout))s")
+        case .banner(let text, let ms):
+            guard let version = Probe.sshVersion(banner: text) else {
+                return probe.check(.crit, "no banner", message: "\(host):\(port) is not an SSH server")
+            }
+            return probe.check(.ok, "\(version) · \(ms) ms", value: Double(ms))
+        }
+    }
+}
+
+enum PingError: Error { case resolve, socket(String) }
+
+/// Blocking ICMP echo over a `SOCK_DGRAM` socket. Run off the main thread.
+enum Pinger {
+    static func run(host: String, count: Int) -> Result<[Double], PingError> {
+        var hints = addrinfo()
+        hints.ai_socktype = SOCK_DGRAM
+        var list: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(host, nil, &hints, &list) == 0, let first = list else { return .failure(.resolve) }
+        defer { freeaddrinfo(list) }
+        let family = first.pointee.ai_family
+        let v6 = family == AF_INET6
+        var address = sockaddr_storage()
+        memcpy(&address, first.pointee.ai_addr, Int(first.pointee.ai_addrlen))
+        let length = first.pointee.ai_addrlen
+
+        let fd = socket(family, SOCK_DGRAM, v6 ? IPPROTO_ICMPV6 : IPPROTO_ICMP)
+        guard fd >= 0 else { return .failure(.socket(String(cString: strerror(errno)))) }
+        defer { close(fd) }
+        var wait = timeval(tv_sec: 0, tv_usec: 100_000)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, socklen_t(MemoryLayout<timeval>.size))
+
+        let identifier = UInt16.random(in: 1...UInt16.max)
+        let token = UInt64.random(in: 1...UInt64.max)
+        var times: [Double] = []
+        for sequence in 0..<UInt16(count) {
+            if sequence > 0 { usleep(200_000) }
+            let packet = echoRequest(v6: v6, identifier: identifier, sequence: sequence, token: token)
+            let start = Date()
+            let sent = packet.withUnsafeBytes { bytes in
+                withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    sendto(fd, bytes.baseAddress, bytes.count, 0, $0, length)
+                } }
+            }
+            guard sent == packet.count else { continue }
+            while Date().timeIntervalSince(start) < 1 {
+                var buffer = [UInt8](repeating: 0, count: 1024)
+                let read = recv(fd, &buffer, buffer.count, 0)
+                guard read > 0 else { continue }
+                if isReply(Array(buffer[0..<read]), v6: v6, sequence: sequence, token: token) {
+                    times.append(Date().timeIntervalSince(start) * 1000)
+                    break
+                }
+            }
+        }
+        return .success(times)
+    }
+
+    /// Type, code, checksum, identifier, sequence, then an 8-byte token that marks our own replies.
+    static func echoRequest(v6: Bool, identifier: UInt16, sequence: UInt16, token: UInt64) -> [UInt8] {
+        var packet: [UInt8] = [v6 ? 128 : 8, 0, 0, 0, UInt8(identifier >> 8), UInt8(identifier & 0xff), UInt8(sequence >> 8), UInt8(sequence & 0xff)]
+        packet += withUnsafeBytes(of: token.bigEndian, Array.init)
+        if !v6 { // the kernel fills in the ICMPv6 checksum, which covers a pseudo-header
+            let sum = checksum(packet)
+            packet[2] = UInt8(sum >> 8); packet[3] = UInt8(sum & 0xff)
+        }
+        return packet
+    }
+
+    static func checksum(_ bytes: [UInt8]) -> UInt16 {
+        var sum: UInt32 = 0
+        var index = 0
+        while index + 1 < bytes.count { sum += UInt32(bytes[index]) << 8 | UInt32(bytes[index + 1]); index += 2 }
+        if index < bytes.count { sum += UInt32(bytes[index]) << 8 }
+        while sum >> 16 != 0 { sum = (sum & 0xffff) + (sum >> 16) }
+        return ~UInt16(sum)
+    }
+
+    /// Matches by sequence and token, not identifier: the kernel may rewrite the identifier of datagram
+    /// ICMP sockets. On macOS a received IPv4 datagram still starts with the IP header, so skip it first.
+    static func isReply(_ data: [UInt8], v6: Bool, sequence: UInt16, token: UInt64) -> Bool {
+        var bytes = data[...]
+        if !v6, let first = bytes.first, first >> 4 == 4 { bytes = bytes.dropFirst(Int(first & 0x0f) * 4) }
+        let icmp = Array(bytes)
+        guard icmp.count >= 16, icmp[0] == (v6 ? 129 : 0) else { return false }
+        let replySequence = UInt16(icmp[6]) << 8 | UInt16(icmp[7])
+        return replySequence == sequence && Array(icmp[8..<16]) == withUnsafeBytes(of: token.bigEndian, Array.init)
+    }
+}
+
+/// A value set once from a callback and read from another.
+private final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: Int?
+    var value: Int? { lock.lock(); defer { lock.unlock() }; return stored }
+    func set(_ value: Int) { lock.lock(); stored = value; lock.unlock() }
 }
 
 /// Keeps the server's trust from the TLS handshake, then cancels: only the certificate is needed.

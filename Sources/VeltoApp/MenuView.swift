@@ -7,6 +7,10 @@ struct MenuActions {
     var settings: (_ addSource: Bool) -> Void
     var open: (URL) -> Void
     var quit: () -> Void
+    /// Opens the main window, on a pane if given.
+    var window: (Pane?) -> Void = { _ in }
+    /// Opens a source's editor in the main window.
+    var edit: (UUID) -> Void = { _ in }
 }
 
 enum MenuRoute: Hashable {
@@ -51,6 +55,9 @@ struct MenuView: View {
                 }
                 .clipped()
                 if let notice = monitor.silenceNotice { SilenceBanner(monitor: monitor, notice: notice) }
+                if let until = monitor.config.notificationsPausedUntil, until > context.date {
+                    PausedBanner(until: until) { monitor.pauseNotifications(until: nil) }
+                }
                 Divider().padding(.horizontal, 14).padding(.top, 6)
                 footer
             }
@@ -63,7 +70,7 @@ struct MenuView: View {
         switch router.route {
         case .root: root(now: now)
         case .all: AllAlertsPage(monitor: monitor, router: router, now: now, open: actions.open)
-        case .source(let id): SourcePage(monitor: monitor, router: router, id: id, now: now, open: actions.open)
+        case .source(let id): SourcePage(monitor: monitor, router: router, id: id, now: now, open: actions.open, edit: { actions.edit(id) })
         }
     }
 
@@ -93,6 +100,7 @@ struct MenuView: View {
 
             if hasSources {
                 ForEach(monitor.snapshot.sources) { source in
+                    let link = monitor.config.sources.first { $0.id == source.id }.flatMap { URL(string: $0.linkURL) }.flatMap { $0.scheme == nil ? nil : $0 }
                     HoverRow(action: { router.go(.source(source.id)) }) {
                         HStack(spacing: 10) {
                             if source.isPaused {
@@ -108,6 +116,19 @@ struct MenuView: View {
                             Chevron()
                         }
                     }
+                    .contextMenu {
+                        Button("Edit Source…") { actions.edit(source.id) }
+                        if let link { Button("Open Dashboard") { actions.open(link) } }
+                        if source.attention(now: now) > 0 {
+                            Menu("Snooze All in \(source.name)") {
+                                ForEach(Snooze.presets(now: now), id: \.label) { preset in
+                                    Button(preset.label) { monitor.snoozeAll(in: source.id, until: preset.until) }
+                                }
+                            }
+                        }
+                        Divider()
+                        Button("Turn Off Source") { monitor.setEnabled(false, source: source.id) }
+                    }
                 }
             } else {
                 HoverRow(action: { actions.settings(true) }) {
@@ -118,15 +139,53 @@ struct MenuView: View {
     }
 
     private var footer: some View {
-        HStack {
+        let pausedUntil = monitor.config.notificationsPausedUntil.flatMap { $0 > Date() ? $0 : nil }
+        let firing = Status(snapshot: monitor.snapshot).firing
+        return HStack(spacing: 2) {
             IconButton(systemImage: "gearshape", help: "Settings") { actions.settings(false) }
                 .keyboardShortcut(",")
-            Spacer()
-            if monitor.isRefreshing { ProgressView().controlSize(.small).padding(.trailing, 4) }
             Menu {
-                Button("Refresh Now") { actions.refresh() }
+                if let pausedUntil {
+                    Button("Resume Notifications") { monitor.pauseNotifications(until: nil) }
+                    Text("Paused until \(Format.clock(pausedUntil))")
+                } else {
+                    Section("Pause Notifications") {
+                        ForEach(Snooze.presets(), id: \.label) { preset in
+                            Button(preset.label) { monitor.pauseNotifications(until: preset.until) }
+                        }
+                    }
+                }
+                if firing > 0 {
+                    Divider()
+                    Menu("Snooze All Firing") {
+                        ForEach(Snooze.presets(), id: \.label) { preset in
+                            Button(preset.label) { monitor.snoozeAll(until: preset.until) }
+                        }
+                    }
+                }
+                Divider()
+                Button("Notification Settings…") { actions.window(.settings) }
+            } label: {
+                Image(systemName: pausedUntil == nil ? "bell" : "bell.slash")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(pausedUntil == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(Theme.iris))
+                    .frame(width: 30, height: 26)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help(pausedUntil.map { "Notifications paused until \(Format.clock($0))" } ?? "Notifications")
+            Spacer()
+            if monitor.isRefreshing {
+                ProgressView().controlSize(.small).frame(width: 30, height: 26)
+            } else {
+                IconButton(systemImage: "arrow.clockwise", help: "Check Now (⌘R)") { actions.refresh() }
                     .keyboardShortcut("r")
-                    .disabled(monitor.isRefreshing || monitor.snapshot.sources.isEmpty)
+                    .disabled(monitor.snapshot.sources.isEmpty)
+            }
+            Menu {
+                Button("Open Velto") { actions.window(nil) }.keyboardShortcut("o")
+                Button("Add Source…") { actions.settings(true) }.keyboardShortcut("n")
                 if let url = dashboardURL { Button("Open Dashboard") { actions.open(url) } }
                 Divider()
                 Button("Settings…") { actions.settings(false) }
@@ -190,6 +249,7 @@ private struct SourcePage: View {
     let id: UUID
     let now: Date
     let open: (URL) -> Void
+    let edit: () -> Void
     @AppStorage("menuFilter") private var filterData = Data()
     @State private var expanded: Set<String> = []
 
@@ -200,7 +260,7 @@ private struct SourcePage: View {
         VStack(alignment: .leading, spacing: 0) {
             BackHeader(title: source?.name ?? "Source",
                        subtitle: [config?.kind.label, source?.lastSuccess.map { "checked \(Format.ago($0, now: now))" }].compactMap { $0 }.joined(separator: " · "),
-                       back: { router.go(.root) })
+                       back: { router.go(.root) }, edit: edit)
             if let source {
                 if let reason = source.pausedReason {
                     Label("Paused · \(reason)" + (source.lastSuccess.map { " · last checked \(Format.ago($0, now: now))" } ?? ""),
@@ -228,13 +288,13 @@ private struct SourcePage: View {
                     EmptyNote(text: source.lastAttempt == nil ? "Checking…" : source.error == nil ? "No firing alerts" : "No cached alerts")
                 } else {
                     AlertList {
-                        if shown.isEmpty && source.kind != .probes {
+                        if shown.isEmpty && !source.kind.checksOnly {
                             EmptyNote(text: !source.alerts.isEmpty ? "No alerts match the filter" : source.error == nil ? "No firing alerts" : "No cached alerts")
                         }
                         AlertRows(monitor: monitor, alerts: shown, sourceID: source.id, config: config, now: now, dimmed: source.error != nil || source.isPaused,
                                   link: link, open: open, expanded: $expanded)
                         if !source.checks.isEmpty {
-                            if source.kind != .probes { SectionTitle(text: "Checks") }
+                            if !source.kind.checksOnly { SectionTitle(text: "Checks") }
                             ForEach(source.checks) { item in CheckRow(check: item).opacity(source.error != nil || source.isPaused ? 0.55 : 1) }
                         }
                         if !resolved.isEmpty {
@@ -294,8 +354,17 @@ private struct BackHeader: View {
     let title: String
     let subtitle: String
     let back: () -> Void
+    var edit: (() -> Void)?
 
     var body: some View {
+        HStack(spacing: 0) {
+            backRow
+            // Beside the row, not inside it: a button inside a button label would swallow the click.
+            if let edit { IconButton(systemImage: "slider.horizontal.3", help: "Edit Source") { edit() }.padding(.trailing, 10).padding(.bottom, 4) }
+        }
+    }
+
+    private var backRow: some View {
         HoverRow(action: back) {
             HStack(spacing: 10) {
                 Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
@@ -447,6 +516,26 @@ private struct SilenceBanner: View {
         .padding(.horizontal, 12)
         .padding(.top, 6)
         .transition(.opacity)
+    }
+}
+
+/// "Notifications paused until 14:00 · Resume", while a one-off pause is on.
+private struct PausedBanner: View {
+    let until: Date
+    let resume: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "bell.slash.fill").foregroundStyle(Theme.iris)
+            Text("Notifications paused until \(Format.clock(until))").font(.system(size: 12)).lineLimit(1)
+            Spacer(minLength: 4)
+            Button("Resume", action: resume).buttonStyle(.link).font(.system(size: 12, weight: .medium))
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .padding(.horizontal, 12)
+        .padding(.top, 6)
     }
 }
 

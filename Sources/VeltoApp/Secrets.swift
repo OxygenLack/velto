@@ -36,47 +36,62 @@ enum Secrets {
     static func delete(_ id: UUID) { SecItemDelete(query(id) as CFDictionary) }
 
     static func credentials(for source: Source) async throws -> Credentials {
+        let names = environmentNames(for: source.kind)
         switch source.auth {
-        case .none: Credentials()
-        case .bearer: Credentials(token: read(source.id))
-        case .basic: Credentials(password: read(source.id))
-        case .command: Credentials(token: try await run(source.tokenCommand))
+        case .none: return Credentials()
+        case .bearer, .apiKey:
+            let token = read(source.id)
+            return Credentials(token: token != nil ? token : await environment(names.secret))
+        case .basic:
+            let stored = read(source.id)
+            let password = stored != nil ? stored : await environment(names.secret)
+            let user = source.username.isEmpty ? await environment(names.user) : nil
+            return Credentials(password: password, username: user)
+        case .command: return Credentials(token: try await run(source.tokenCommand))
         }
+    }
+
+    /// Fallback variables, the same ones `mimirtool` and `logcli` use, so a source needs no Keychain entry.
+    private static func environmentNames(for kind: SourceKind) -> (secret: String?, user: String?) {
+        switch kind {
+        case .mimir: ("MIMIR_API_KEY", "MIMIR_API_USER")
+        case .loki: ("LOKI_PASSWORD", "LOKI_USERNAME")
+        default: (nil, nil)
+        }
+    }
+
+    private static let cacheLock = NSLock()
+    nonisolated(unsafe) private static var cache: [String: String] = [:]
+
+    private static func cached(_ name: String) -> String? { cacheLock.withLock { cache[name] } }
+    private static func remember(_ value: String, _ name: String) { cacheLock.withLock { cache[name] = value } }
+
+    /// A menu bar app starts without the user's shell environment, so ask a login zsh, then fish (where
+    /// `set -xg` lives). Hits are cached for the app's lifetime; relaunch Velto after changing a variable.
+    private static func environment(_ name: String?) async -> String? {
+        guard let name else { return nil }
+        if let hit = cached(name) { return hit }
+        var value = ProcessInfo.processInfo.environment[name] ?? ""
+        if value.isEmpty {
+            let output = try? await Shell.execute(["printenv \(name) || fish -lc 'printenv \(name)'"], loginShell: true, timeout: 10)
+            if let output, output.status == 0 { value = output.stdout }
+        }
+        guard !value.isEmpty else { return nil }
+        remember(value, name)
+        return value
     }
 
     /// Runs the token command in a login shell, so tools like `az` or `gcloud` are on PATH even though
     /// a menu bar app starts without the user's shell environment. Gives up after 20 s.
     static func run(_ command: String) async throws -> String {
         guard !command.trimmingCharacters(in: .whitespaces).isEmpty else { throw FetchError.credentials("Token command is empty") }
-        return try await withCheckedThrowingContinuation { continuation in
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-            process.arguments = ["-lc", command]
-            let output = Pipe(), errors = Pipe()
-            process.standardOutput = output
-            process.standardError = errors
-            process.standardInput = FileHandle.nullDevice
-            let timeout = DispatchWorkItem { if process.isRunning { process.terminate() } }
-            process.terminationHandler = { process in
-                timeout.cancel()
-                let out = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-                if process.terminationReason == .uncaughtSignal {
-                    continuation.resume(throwing: FetchError.credentials("Token command timed out after 20s"))
-                } else if process.terminationStatus != 0 || out.isEmpty {
-                    // stderr's first line names the problem ("Please run 'az login'") without echoing a token.
-                    let detail = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-                        .split(separator: "\n").first.map { ": " + $0.prefix(120) } ?? ""
-                    continuation.resume(throwing: FetchError.credentials("Token command failed (exit \(process.terminationStatus))\(detail)"))
-                } else {
-                    continuation.resume(returning: out)
-                }
-            }
-            do {
-                try process.run()
-                DispatchQueue.global().asyncAfter(deadline: .now() + 20, execute: timeout)
-            } catch {
-                continuation.resume(throwing: FetchError.credentials("Token command could not start"))
-            }
+        let output: Shell.Output
+        do { output = try await Shell.execute([command], loginShell: true, timeout: 20) }
+        catch { throw FetchError.credentials("Token command could not start") }
+        if output.timedOut { throw FetchError.credentials("Token command timed out after 20s") }
+        guard output.status == 0, !output.stdout.isEmpty else {
+            throw FetchError.credentials("Token command failed (exit \(output.status))" + (output.firstErrorLine.map { ": " + $0 } ?? ""))
         }
+        return output.stdout
     }
 }

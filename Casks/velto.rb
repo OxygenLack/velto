@@ -4,7 +4,7 @@ cask "velto" do
 
   url "https://github.com/Varell-co/Velto/releases/download/v#{version}/Velto-#{version}-universal.zip"
   name "Velto"
-  desc "Prometheus and Grafana Mimir alerts in the menu bar and terminal"
+  desc "Alerts, uptime, incidents and CI status in the menu bar and terminal"
   homepage "https://github.com/Varell-co/Velto"
 
   livecheck do

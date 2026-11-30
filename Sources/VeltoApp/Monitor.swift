@@ -28,6 +28,12 @@ final class Monitor: ObservableObject {
     var onNewAlerts: (([(source: SourceSnapshot, alert: Alert)]) -> Void)?
     /// Alerts that stopped firing, when the user asked to hear about it.
     var onResolvedAlerts: (([(source: SourceSnapshot, alert: Alert)]) -> Void)?
+    /// Every alert that stopped firing, notifiable or not: its delivered notification is now out of date.
+    var onEndedAlerts: (([(source: SourceSnapshot, alert: Alert)]) -> Void)?
+    /// Critical alerts still firing after the reminder interval.
+    var onReminders: (([(source: SourceSnapshot, alert: Alert)]) -> Void)?
+    /// Sources that went unreachable for two checks in a row, and ones that came back.
+    var onOutages: ((_ down: [SourceSnapshot], _ up: [SourceSnapshot]) -> Void)?
 
     private var timer: Timer?
     private var pendingRefresh: Task<Void, Never>?
@@ -36,6 +42,9 @@ final class Monitor: ObservableObject {
     private var recentEvents: [HistoryEvent] = []
     private var lastPrune = Date.distantPast
     private var refreshQueued = false
+    private var lastReminded: [String: Date] = [:]
+    private var outages = OutageTracker()
+    private var pauseTimer: Timer?
 
     init() {
         var saved: Config?
@@ -52,7 +61,9 @@ final class Monitor: ObservableObject {
             importFromPulse()
         }
         recentEvents = History.load(since: Date().addingTimeInterval(-History.flapWindow))
+        lastReminded = Reminders.seed(snapshot.sources, now: Date())
         reconcile()
+        schedulePauseEnd()
     }
 
     #if DEBUG
@@ -72,7 +83,7 @@ final class Monitor: ObservableObject {
     /// config edit mid-check is still picked up.
     func refresh() {
         guard !isRefreshing else { refreshQueued = true; return }
-        let sources = config.sources.filter(\.isComplete)
+        let sources = config.sources.filter(\.isActive)
         guard !sources.isEmpty else { return }
         isRefreshing = true
         Task {
@@ -120,6 +131,7 @@ final class Monitor: ObservableObject {
     private func apply(_ results: [UUID: Outcome], at now: Date) {
         var started: [(source: SourceSnapshot, alert: Alert)] = []
         var ended: [(source: SourceSnapshot, alert: Alert)] = []
+        var checked: [SourceSnapshot] = []
         for index in snapshot.sources.indices {
             guard let outcome = results[snapshot.sources[index].id] else { continue } // added mid-check
             guard case .checked(let result) = outcome else {
@@ -131,22 +143,33 @@ final class Monitor: ObservableObject {
             snapshot.sources[index] = merged.source
             started += merged.started.map { (merged.source, $0) }
             ended += merged.ended.map { (merged.source, $0) }
+            checked.append(merged.source)
         }
         snapshot.checkedAt = now
         config.mutes.removeAll { $0.until <= now }
+        if !config.notificationsPaused(now: now) { config.notificationsPausedUntil = nil }
         applyMutes(now: now)
         record(started: started, ended: ended, now: now)
         save()
-        // Snoozed alerts and quiet hours silence notifications only; the counts above already stand.
-        let quiet = config.quietHours
+        if !ended.isEmpty { onEndedAlerts?(ended) }
+        // Every rule here silences notifications only; the counts above already stand.
+        let config = config
         func notifiable(_ item: (source: SourceSnapshot, alert: Alert)) -> Bool {
-            let muted = config.mutes.contains { $0.until > now && $0.matches(item.alert, in: item.source.id) }
-            return !muted && (quiet?.allows(item.alert, at: now) ?? true)
+            config.shouldNotify(item.alert, sourceID: item.source.id, now: now)
         }
+        let reminders = config.remindMinutes.map { minutes in
+            Reminders.due(snapshot.sources, last: &lastReminded, interval: TimeInterval(minutes * 60), now: now)
+        } ?? []
+        let outage = outages.update(checked)
         started = started.filter(notifiable)
         ended = ended.filter(notifiable)
         if !started.isEmpty { onNewAlerts?(started) }
         if !ended.isEmpty, config.notifyResolved { onResolvedAlerts?(ended) }
+        let remind = reminders.filter(notifiable)
+        if !remind.isEmpty { onReminders?(remind) }
+        let down = outage.down.filter { config.shouldNotifySource($0.id, now: now) }
+        let up = outage.up.filter { config.shouldNotifySource($0.id, now: now) }
+        if !down.isEmpty || !up.isEmpty { onOutages?(down, up) }
     }
 
     /// Appends fire and resolve events to history and marks alerts that keep coming back.
@@ -186,6 +209,82 @@ final class Monitor: ObservableObject {
         save()
     }
 
+    /// Removes snoozes by id, or all of them when `ids` is nil. For the Snoozed list in Settings.
+    func removeMutes(_ ids: Set<UUID>? = nil) {
+        config.mutes.removeAll { ids?.contains($0.id) ?? true }
+        applyMutes()
+        save()
+    }
+
+    /// Snoozes every alert firing right now, in one source or everywhere. The "I'm on it" button.
+    func snoozeAll(in sourceID: UUID? = nil, until: Date) {
+        let now = Date()
+        for source in snapshot.sources where sourceID == nil || source.id == sourceID {
+            for alert in source.firing(now: now) {
+                config.mutes.removeAll { $0.sourceID == source.id && $0.alertID == alert.id }
+                config.mutes.append(Mute(sourceID: source.id, alertName: alert.name, alertID: alert.id, until: until))
+            }
+        }
+        applyMutes()
+        save()
+    }
+
+    /// One-off do-not-disturb. Nil resumes. Counts and the menu keep updating.
+    func pauseNotifications(until: Date?) {
+        config.notificationsPausedUntil = until
+        save()
+        schedulePauseEnd()
+    }
+
+    /// Republishes when the pause ends, so the menu's banner goes away on time and not at the next check.
+    private func schedulePauseEnd() {
+        pauseTimer?.invalidate()
+        guard let until = config.notificationsPausedUntil, until > Date() else { return }
+        pauseTimer = Timer.scheduledTimer(withTimeInterval: until.timeIntervalSinceNow + 1, repeats: false) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, !self.config.notificationsPaused() else { return }
+                self.config.notificationsPausedUntil = nil
+                self.save()
+            }
+        }
+    }
+
+    /// Turns a source on or off without losing its settings.
+    func setEnabled(_ enabled: Bool, source id: UUID) {
+        update { config in
+            if let index = config.sources.firstIndex(where: { $0.id == id }) { config.sources[index].enabled = enabled }
+        }
+    }
+
+    /// Moves a source up (-1) or down (+1) in the list, the menu and the CLI.
+    func move(source id: UUID, by offset: Int) {
+        update { config in
+            guard let index = config.sources.firstIndex(where: { $0.id == id }) else { return }
+            let target = index + offset
+            guard config.sources.indices.contains(target) else { return }
+            config.sources.swapAt(index, target)
+        }
+    }
+
+    /// A copy with a new id, its secret copied too, so a second tenant or environment is one edit away.
+    @discardableResult
+    func duplicate(source id: UUID) -> Source? {
+        guard let index = config.sources.firstIndex(where: { $0.id == id }) else { return nil }
+        var copy = config.sources[index]
+        copy.id = UUID()
+        copy.name = (copy.name.isEmpty ? copy.displayName : copy.name) + " copy"
+        if let secret = Secrets.read(id) { Secrets.write(secret, for: copy.id) }
+        update { $0.sources.insert(copy, at: index + 1) }
+        return copy
+    }
+
+    /// Adds sources from a backup. Returns how many were new.
+    func importSources(_ data: Data) throws -> Int {
+        let added = try Backup.sources(from: data, existing: config.sources)
+        if !added.isEmpty { update { $0.sources += added } }
+        return added.count
+    }
+
     /// Every settings change goes through here: save, re-align the snapshot, and check again shortly.
     /// The delay lets someone finish typing a URL before it is tried.
     func update(_ change: (inout Config) -> Void) {
@@ -197,12 +296,16 @@ final class Monitor: ObservableObject {
                let index = snapshot.sources.firstIndex(where: { $0.id == source.id }) {
                 // Alerts from the old URL must not show up as if they came from the new one.
                 snapshot.sources[index] = SourceSnapshot(source: source)
+                let id = source.id
+                Task { await DefaultBranchCache.shared.clear(id) }
             }
         }
         for removed in old.sources where !config.sources.contains(where: { $0.id == removed.id }) {
             Secrets.delete(removed.id)
             config.mutes.removeAll { $0.sourceID == removed.id }
+            outages.forget(removed.id)
         }
+        for source in config.sources where !source.enabled { outages.forget(source.id) }
         reconcile()
         if config.refreshSeconds != old.refreshSeconds { schedule() }
         pendingRefresh?.cancel()
@@ -228,7 +331,7 @@ final class Monitor: ObservableObject {
     /// Sources still being filled in stay out of the snapshot: a half-typed URL is not "offline".
     private func reconcile() {
         snapshot.refreshSeconds = config.refreshSeconds
-        snapshot.sources = config.sources.filter(\.isComplete).map { source in
+        snapshot.sources = config.sources.filter(\.isActive).map { source in
             guard var existing = snapshot.sources.first(where: { $0.id == source.id }) else { return SourceSnapshot(source: source) }
             existing.name = source.displayName
             existing.kind = source.kind
@@ -253,8 +356,9 @@ final class Monitor: ObservableObject {
 
     private func connectionChanged(_ a: Source, _ b: Source) -> Bool {
         var a = a, b = b
-        // Name, link and network condition don't change where alerts come from.
+        // Name, link, network condition and notification settings don't change where alerts come from.
         a.name = ""; b.name = ""; a.linkURL = ""; b.linkURL = ""; a.requires = nil; b.requires = nil
+        a.enabled = true; b.enabled = true; a.notify = .all; b.notify = .all
         return a != b
     }
 
@@ -303,9 +407,15 @@ final class Monitor: ObservableObject {
         catch { return query.check(error: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription) }
     }
 
+    /// For "Add from your repositories": the user's recently active repos on a CI source's host.
+    nonisolated static func repositories(for source: Source) async throws -> [RepoChoice] {
+        guard let host = source.kind.integration as? any RepoHost else { return [] }
+        return try await host.repositories(source, credentials: try await Secrets.credentials(for: source))
+    }
+
     /// For "Test connection" in Settings: one source, nothing saved.
-    nonisolated static func test(_ source: Source) async -> Result<[Alert], Error> {
-        do { return .success(try await Fetcher.alerts(for: source, credentials: try await Secrets.credentials(for: source))) }
+    nonisolated static func test(_ source: Source) async -> Result<SourceResult, Error> {
+        do { return .success(try await Fetcher.fetch(for: source, credentials: try await Secrets.credentials(for: source))) }
         catch { return .failure(error) }
     }
 }

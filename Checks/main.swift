@@ -335,6 +335,91 @@ func checkSnooze() throws {
     check(config.mutes.isEmpty && config.quietHours == nil && !config.notifyResolved, "v0.1.0 config loads")
 }
 
+func checkNotificationRules() throws {
+    var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
+    let unlabeled = Alert(id: "u", name: "Watchdog", severity: .none)
+    var config = Config(sources: [prod, lab])
+    check(config.shouldNotify(critical, sourceID: prod.id, now: now, calendar: utc), "default notifies")
+
+    config.notificationsPausedUntil = now.addingTimeInterval(600)
+    check(config.notificationsPaused(now: now) && !config.shouldNotify(critical, sourceID: prod.id, now: now, calendar: utc), "one-off pause holds everything")
+    check(!config.notificationsPaused(now: now.addingTimeInterval(601)), "pause ends")
+    config.notificationsPausedUntil = nil
+
+    config.notifyMinimum = .critical
+    check(!config.shouldNotify(warning, sourceID: prod.id, now: now, calendar: utc), "minimum severity drops warnings")
+    check(config.shouldNotify(critical, sourceID: prod.id, now: now, calendar: utc), "minimum severity keeps critical")
+    check(config.shouldNotify(unlabeled, sourceID: prod.id, now: now, calendar: utc), "unlabeled alerts aren't held back by severity")
+    config.notifyMinimum = .none
+
+    config.sources[0].notify = .critical
+    check(!config.shouldNotify(warning, sourceID: prod.id, now: now, calendar: utc), "source critical-only drops warnings")
+    check(config.shouldNotify(warning, sourceID: lab.id, now: now, calendar: utc), "level is per source")
+    config.sources[0].notify = .off
+    check(!config.shouldNotify(critical, sourceID: prod.id, now: now, calendar: utc), "source off")
+    config.sources[0].notify = .all
+
+    config.mutes = [Mute(sourceID: prod.id, alertName: critical.name, until: now.addingTimeInterval(60))]
+    check(!config.shouldNotify(critical, sourceID: prod.id, now: now, calendar: utc), "snoozed alert doesn't notify")
+    config.mutes = []
+
+    check(!config.shouldNotifySource(prod.id, now: now, calendar: utc), "source notices are opt-in")
+    config.notifyOffline = true
+    check(config.shouldNotifySource(prod.id, now: now, calendar: utc), "source notices when on")
+    config.sources[0].notify = .off
+    check(!config.shouldNotifySource(prod.id, now: now, calendar: utc), "source notices follow the source level")
+
+    check(NotifySound.critical.plays(for: .critical) && !NotifySound.critical.plays(for: .warning), "sound for critical")
+    check(NotifySound.all.plays(for: .info) && !NotifySound.never.plays(for: .critical), "sound all and never")
+
+    // Reminders: critical only, after the interval, then once per interval.
+    var fresh = critical; fresh.firstSeen = now.addingTimeInterval(-30 * 60)
+    var old = critical; old.id = "old"; old.firstSeen = now.addingTimeInterval(-2 * 3600)
+    var warm = warning; warm.firstSeen = now.addingTimeInterval(-5 * 3600)
+    var last: [String: Date] = [:]
+    var due = Reminders.due([ok(prod, [fresh, old, warm])], last: &last, interval: 3600, now: now)
+    check(due.map(\.alert.id) == ["old"], "only critical alerts past the interval remind: \(due.map(\.alert.id))")
+    due = Reminders.due([ok(prod, [fresh, old, warm])], last: &last, interval: 3600, now: now.addingTimeInterval(60))
+    check(due.isEmpty, "a reminder waits a full interval")
+    due = Reminders.due([ok(prod, [fresh, old])], last: &last, interval: 3600, now: now.addingTimeInterval(3601))
+    check(Set(due.map(\.alert.id)) == ["1", "old"], "both remind after another interval")
+    _ = Reminders.due([ok(prod, [fresh])], last: &last, interval: 3600, now: now.addingTimeInterval(3700))
+    check(last.count == 1, "resolved alerts are forgotten")
+    var seeded = Reminders.seed([ok(prod, [old])], now: now)
+    check(Reminders.due([ok(prod, [old])], last: &seeded, interval: 3600, now: now.addingTimeInterval(60)).isEmpty, "seeded at launch: no instant reminder")
+    var snoozedOld = old; snoozedOld.snoozedUntil = now.addingTimeInterval(600)
+    var none: [String: Date] = [:]
+    check(Reminders.due([ok(prod, [snoozedOld])], last: &none, interval: 3600, now: now).isEmpty, "snoozed alerts don't remind")
+
+    // Outages: two failures in a row, reported back once.
+    var tracker = OutageTracker()
+    check(tracker.update([failed(prod)]).down.isEmpty, "one failure is a blip")
+    check(tracker.update([failed(prod)]).down.map(\.id) == [prod.id], "second failure reports down")
+    check(tracker.update([failed(prod)]).down.isEmpty, "down reported once")
+    check(tracker.update([ok(prod)]).up.map(\.id) == [prod.id], "recovery reported")
+    _ = tracker.update([failed(lab)])
+    check(tracker.update([ok(lab)]).up.isEmpty, "a blip isn't reported back")
+    _ = tracker.update([failed(lab)]); _ = tracker.update([failed(lab)])
+    tracker.forget(lab.id)
+    check(tracker.update([ok(lab)]).up.isEmpty, "forgotten sources aren't reported back")
+
+    // Backup round trip and dedupe.
+    let data = try Backup.export([prod, lab])
+    check(try Backup.sources(from: data, existing: [prod]).map(\.id) == [lab.id], "import skips existing ids")
+    var sameURL = lab; sameURL.id = UUID()
+    check(try Backup.sources(from: try Backup.export([sameURL]), existing: [lab]).isEmpty, "import skips the same endpoint")
+    let configFile = try Store.encoder.encode(Config(sources: [prod]))
+    check(try Backup.sources(from: configFile, existing: []).map(\.id) == [prod.id], "a config.json imports too")
+
+    // Older files load with the new fields at their defaults.
+    let legacy = try Store.decoder.decode(Config.self, from: Data(#"{"sources":[{"id":"7C9E6679-7425-40DE-944B-E07FC1F90AE7","url":"https://p"}]}"#.utf8))
+    check(legacy.sources[0].enabled && legacy.sources[0].notify == .all, "source defaults")
+    check(legacy.notifyMinimum == .none && legacy.sound == .critical && legacy.remindMinutes == nil && !legacy.notifyOffline
+          && legacy.notificationsPausedUntil == nil, "config defaults")
+    var off = prod; off.enabled = false
+    check(prod.isActive && !off.isActive, "switched-off sources aren't checked")
+}
+
 func checkPaused() throws {
     func paused(_ source: Source, _ alerts: [Alert] = [], reason: String = "VPN required") -> SourceSnapshot {
         var s = failed(source, alerts); s.pausedReason = reason; return s
@@ -527,6 +612,45 @@ func listener() -> (fd: Int32, port: UInt16) {
     return (fd, UInt16(bigEndian: address.sin_port))
 }
 
+/// A listener that writes an SSH identification line to every connection, on a background thread.
+func bannerListener(_ banner: String) -> (fd: Int32, port: UInt16) {
+    let server = listener()
+    Thread.detachNewThread {
+        while true {
+            let client = accept(server.fd, nil, nil)
+            guard client >= 0 else { return }
+            _ = banner.withCString { write(client, $0, strlen($0)) }
+            usleep(200_000)
+            close(client)
+        }
+    }
+    return server
+}
+
+func checkPingAndSSH() async {
+    check(Probe.pingState(sent: 3, received: 3) == .ok && Probe.pingState(sent: 3, received: 2) == .warn
+          && Probe.pingState(sent: 3, received: 1) == .warn && Probe.pingState(sent: 3, received: 0) == .crit, "ping states")
+    check(Probe.sshVersion(banner: "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3\r\n") == "OpenSSH_9.6p1", "OpenSSH banner")
+    check(Probe.sshVersion(banner: "SSH-2.0-dropbear_2022.83\r\n") == "dropbear_2022.83", "Dropbear banner")
+    check(Probe.sshVersion(banner: "HTTP/1.1 400 Bad Request\r\n") == nil && Probe.sshVersion(banner: "") == nil, "not SSH")
+
+    let pinged = await ProbeRunner.run(Probe(type: .ping, target: "127.0.0.1"), skipTLSVerify: false)
+    check(pinged.state == .ok && pinged.display.hasSuffix(" ms · 0% loss"), "ping localhost: \(pinged.display) \(pinged.message ?? "")")
+    check(await ProbeRunner.run(Probe(type: .ping, target: " "), skipTLSVerify: false).state == .unknown, "ping without a target")
+
+    let ssh = bannerListener("SSH-2.0-VeltoTest\r\n")
+    defer { close(ssh.fd) }
+    let good = await ProbeRunner.run(Probe(type: .ssh, target: "127.0.0.1:\(ssh.port)"), skipTLSVerify: false)
+    check(good.state == .ok && good.display.hasPrefix("VeltoTest · "), "SSH banner: \(good.display)")
+    let silent = listener()
+    defer { close(silent.fd) }
+    let quiet = await ProbeRunner.run(Probe(type: .ssh, target: "127.0.0.1:\(silent.port)"), skipTLSVerify: false)
+    check(quiet.state == .crit && quiet.display == "no banner", "SSH without a banner: \(quiet.display)")
+    let gone = listener()
+    close(gone.fd)
+    check(await ProbeRunner.run(Probe(type: .ssh, target: "127.0.0.1:\(gone.port)"), skipTLSVerify: false).display == "closed", "SSH port closed")
+}
+
 func checkProbes() async throws {
     var probes = Source(name: "lab", kind: .probes)
     check(!probes.isComplete && probes.alertsURL() == nil, "probes without targets are incomplete")
@@ -576,7 +700,399 @@ func checkProbes() async throws {
     check(result.alerts.isEmpty && result.checks.count == 1 && result.checks[0].state == .crit, "probes source fetch never throws")
 }
 
+func checkIntegrations() async {
+    for kind in SourceKind.allCases {
+        check(kind.integration.kind == kind, "\(kind) maps to its own integration")
+        check(IntegrationGroup.allCases.contains(kind.group), "\(kind) has a group")
+    }
+    check(Array(SourceKind.allCases.map(\.rawValue).prefix(5)) == ["prometheus", "mimir", "grafana", "alertmanager", "probes"], "on-disk kind names unchanged")
+    for kind in [SourceKind.prometheus, .mimir, .grafana, .alertmanager] {
+        check(kind.authMethods == [.none, .bearer, .command, .basic] && kind.needsURL && !kind.checksOnly && kind.group == .alerting, "\(kind) keeps its auth methods")
+    }
+    check(SourceKind.probes.checksOnly && !SourceKind.probes.needsURL && SourceKind.probes.authMethods.isEmpty, "probes are checks only")
+    check(SourceKind.probes.incompleteHint == "Needs a probe" && SourceKind.prometheus.incompleteHint == "Needs a URL", "incomplete hints")
+    check(Source(kind: .probes).displayName == "Probes" && Source(kind: .prometheus).displayName == "Untitled", "default names")
+
+    check(SourceKind.prometheus.integration.normalize(" https://prom.example.com/api/v1/alerts ") == "https://prom.example.com", "pasted alerts API URL")
+    check(SourceKind.prometheus.integration.normalize("https://prom.example.com/graph?g0.expr=up") == "https://prom.example.com", "graph link with a query")
+    check(SourceKind.prometheus.integration.normalize("https://prom.example.com/graph/") == "https://prom.example.com", "graph page")
+    check(SourceKind.mimir.integration.normalize("https://mimir.example.com/prometheus/") == "https://mimir.example.com/prometheus", "mimir prefix kept")
+    check(SourceKind.grafana.integration.normalize("https://g.example.com/alerting/list/") == "https://g.example.com", "grafana alert list page")
+    check(SourceKind.alertmanager.integration.normalize("https://am.example.com/#/alerts") == "https://am.example.com", "alertmanager UI page")
+
+    let existing = Source(kind: .prometheus, url: "https://prom.example.com/")
+    let suggestions = [Suggestion(source: Source(kind: .prometheus, url: "https://prom.example.com/api/v1/alerts")),
+                       Suggestion(source: Source(kind: .prometheus, url: "https://other.example.com")),
+                       Suggestion(source: Source(kind: .probes))]
+    let kept = Suggestions.filter(suggestions, existing: [existing, Source(kind: .probes)])
+    check(kept.count == 1 && kept[0].source.url == "https://other.example.com", "suggestions skip kinds and URLs already configured")
+    check(Suggestion(source: Source(name: "Docker", kind: .probes), detail: "OrbStack").label == "Docker · OrbStack", "suggestion label")
+    // Live detection isn't run here: it would ask gh and glab about the developer's own logins.
+    check(IntegrationGroup.allCases.allSatisfy { !$0.kinds.isEmpty }, "every group has at least one kind")
+}
+
+func checkThisMac() async throws {
+    check(ThisMac.cpuPercent(previous: [100, 50, 800, 50], current: [200, 100, 950, 50]) == 50, "CPU busy share")
+    let wrapped = ThisMac.cpuPercent(previous: [UInt32.max - 9, 0, 0, 0], current: [10, 0, 20, 0])
+    check(wrapped.map { $0 > 0 && $0 <= 100 } == true, "counter wraparound gives no negative value")
+    check(ThisMac.cpuPercent(previous: [1, 1, 1, 1], current: [1, 1, 1, 1]) == nil, "no ticks, no value")
+    let cpu = ThisMacSettings.defaultCPU
+    check(ThisMac.cpuCheck(85, settings: cpu).state == .ok && ThisMac.cpuCheck(85.1, settings: cpu).state == .warn
+          && ThisMac.cpuCheck(96, settings: cpu).state == .crit && ThisMac.cpuCheck(96.4, settings: cpu).display == "96 %", "CPU thresholds")
+    check(ThisMac.cpuCheck(nil, settings: cpu).state == .unknown, "CPU without a sample")
+
+    check(ThisMac.pressureCheck(1).state == .ok && ThisMac.pressureCheck(2).state == .warn && ThisMac.pressureCheck(4).state == .crit
+          && ThisMac.pressureCheck(3).state == .unknown && ThisMac.pressureCheck(nil).state == .unknown, "memory pressure levels")
+    check(ThisMac.thermalCheck(.nominal).state == .ok && ThisMac.thermalCheck(.fair).state == .ok
+          && ThisMac.thermalCheck(.serious).state == .warn && ThisMac.thermalCheck(.critical).state == .crit, "thermal states")
+
+    let battery = ThisMacSettings.defaultBattery
+    check(ThisMac.batteryCheck(charge: 9, onBattery: false, charging: true, health: "Good", settings: battery).state == .ok, "low charge on AC is fine")
+    let low = ThisMac.batteryCheck(charge: 15, onBattery: true, charging: false, health: nil, settings: battery)
+    check(low.state == .warn && low.display == "15 % · on battery", "low charge on battery warns")
+    check(ThisMac.batteryCheck(charge: 9, onBattery: true, charging: false, health: nil, settings: battery).state == .crit, "very low charge")
+    check(ThisMac.batteryCheck(charge: 100, onBattery: false, charging: false, health: nil, settings: battery).display == "100 % · on power", "on power")
+    let poor = ThisMac.batteryCheck(charge: 81, onBattery: false, charging: true, health: "Poor", settings: battery)
+    check(poor.state == .warn && poor.message == "Service recommended" && poor.display == "81 % · charging", "poor health warns")
+
+    let disk = ThisMac.diskCheck(available: 212_000_000_000, total: 920_000_000_000, settings: ThisMacSettings.defaultDisk)
+    check(disk.state == .ok && disk.display == "212 GB · 23 %", "disk display")
+    check(ThisMac.diskCheck(available: 40, total: 1000, settings: ThisMacSettings.defaultDisk).state == .crit, "disk crit below 5 %")
+    check(ThisMac.diskCheck(available: 0, total: 0, settings: ThisMacSettings.defaultDisk).state == .unknown, "disk without a size")
+
+    let ps = """
+     %CPU    RSS COMM
+    180.0 3200000 Xcode
+     45,2 512000 Google Chrome Helper
+     30.0  20000 mds_stores
+      1.0   1000 zsh
+    """
+    check(ThisMac.topProcesses(psOutput: ps, by: .cpu) == "Top: Xcode 180% · Google Chrome Helper 45% · mds_stores 30%", "top by CPU, names with spaces")
+    check(ThisMac.topProcesses(psOutput: ps, by: .memory) == "Top: Xcode 3.3 GB · Google Chrome Helper 524 MB · mds_stores 20.5 MB", "top by memory")
+    check(ThisMac.topProcesses(psOutput: " %CPU RSS COMM", by: .cpu) == nil, "no rows")
+
+    let sparse = try Store.decoder.decode(Source.self, from: Data(#"{"kind":"thisMac","thisMac":{}}"#.utf8))
+    check(sparse.thisMac == ThisMacSettings() && sparse.isComplete && sparse.displayName == "This Mac", "sparse This Mac settings")
+    check(try Store.decoder.decode(Source.self, from: Data(#"{"url":"https://x"}"#.utf8)).thisMac == ThisMacSettings(), "older sources get defaults")
+    var off = Source(kind: .thisMac)
+    off.thisMac = ThisMacSettings(cpu: MetricSetting(false), memory: false, disk: MetricSetting(false), thermal: false, battery: MetricSetting(false))
+    check(!off.isComplete, "all checks off is incomplete")
+
+    let live = try await Fetcher.fetch(for: Source(kind: .thisMac), credentials: Credentials())
+    let ids = live.checks.map(\.id)
+    check(["mac.cpu", "mac.memory", "mac.disk", "mac.thermal"].allSatisfy(ids.contains), "live This Mac checks: \(ids)")
+    check(!live.checks.contains { $0.state == .unknown }, "no unknown live checks: \(live.checks.map { "\($0.id) \($0.display)" })")
+
+    let echo = try await Shell.run(["/bin/echo", "hi"], loginShell: false)
+    check(echo == "hi", "shell runs a binary")
+    do { _ = try await Shell.run(["/nonexistent/velto-tool"], loginShell: false); check(false, "missing binary must fail") }
+    catch { check(error as? FetchError == .notInstalled("velto-tool not found"), "missing binary is not installed: \(error)") }
+    do { _ = try await Shell.run(["velto-missing-tool"], loginShell: true); check(false, "missing command must fail") }
+    catch { check(error as? FetchError == .notInstalled("velto-missing-tool not found"), "missing command in login shell: \(error)") }
+    do { _ = try await Shell.run(["/bin/sh", "-c", "echo nope >&2; exit 3"], loginShell: false); check(false, "exit 3 must fail") }
+    catch { check(error as? FetchError == .unavailable("sh failed (exit 3): nope"), "non-zero exit: \(error)") }
+    do { _ = try await Shell.run(["/bin/sleep", "5"], loginShell: false, timeout: 0.5); check(false, "timeout must fail") }
+    catch { check(error as? FetchError == .unavailable("sleep timed out after 0s"), "timeout: \(error)") }
+    let big = try await Shell.run(["/bin/sh", "-c", "head -c 200000 /dev/zero | tr '\\0' a"], loginShell: false)
+    check(big.count == 200_000, "large output does not block")
+}
+
+func checkStatuspage() throws {
+    let summary = Data("""
+    {"page":{"id":"p"},"status":{"indicator":"major"},
+     "components":[
+       {"id":"c1","name":"Actions","status":"major_outage","group":false},
+       {"id":"c2","name":"Pages","status":"partial_outage","group":false},
+       {"id":"g1","name":"Europe","status":"major_outage","group":true},
+       {"id":"c3","name":"API","status":"degraded_performance","group":false},
+       {"id":"c4","name":"Git","status":"operational"},
+       {"id":"c5","name":"Webhooks","status":"under_maintenance","group":false}],
+     "incidents":[
+       {"id":"i1","name":"Actions runs delayed","status":"investigating","impact":"major","created_at":"2027-01-15T07:00:00.123Z",
+        "shortlink":"https://stspg.io/abc","incident_updates":[{"body":"We are investigating."},{"body":"older"}],
+        "components":[{"id":"c1","name":"Actions"}]},
+       {"id":"i2","name":"Old","status":"resolved","impact":"critical","components":[{"id":"c2","name":"Pages"}]}],
+     "scheduled_maintenances":[{"id":"m1","name":"DB upgrade","status":"in_progress"}]}
+    """.utf8)
+    let alerts = try Statuspage.parse(summary)
+    check(alerts.count == 2, "one incident and one uncovered component: \(alerts.map(\.name))")
+    check(alerts[0].id == "sp:i1" && alerts[0].severity == .critical && alerts[0].severityLabel == "major", "major incident is critical")
+    check(alerts[0].target == "Actions" && alerts[0].summary == "We are investigating." && alerts[0].url == "https://stspg.io/abc", "incident details")
+    check(alerts[0].activeAt != nil, "incident start")
+    check(alerts[1].id == "sp:c:c2" && alerts[1].name == "Pages · Partial outage" && alerts[1].severity == .warning, "uncovered partial outage warns")
+    check(try Statuspage.parse(summary).map(\.id) == alerts.map(\.id), "ids stable")
+    let minor = Data(#"{"components":[],"incidents":[{"id":"x","name":"Slow","status":"monitoring","impact":"minor"},{"id":"y","name":"Note","status":"identified","impact":"none"}]}"#.utf8)
+    check(try Statuspage.parse(minor).map(\.severity) == [.warning, .info], "minor warns, none is info")
+    do { _ = try Statuspage.parse(Data("<html>".utf8)); check(false, "html must fail") } catch {}
+    let noIncidents = Data(#"{"page":{},"status":{},"components":[{"id":"a","name":"Chat","status":"major_outage"}]}"#.utf8)
+    check(try Statuspage.parse(noIncidents).map(\.severity) == [.critical], "incident.io pages without an incidents list")
+    let cdn = Data(#"{"components":[{"id":"asia","name":"Asia","status":"partial_outage","group":true},{"id":"a1","name":"Tokyo","status":"partial_outage","group_id":"asia"},{"id":"a2","name":"Osaka","status":"major_outage","group_id":"asia"},{"id":"e","name":"Europe","status":"operational","group":true},{"id":"e1","name":"Paris","status":"partial_outage","group_id":"e"}],"incidents":[]}"#.utf8)
+    let folded = try Statuspage.parse(cdn)
+    check(folded.map(\.id) == ["sp:g:asia", "sp:c:e1"] && folded[0].name == "Asia · 2 components in major outage" && folded[0].target == "Tokyo, Osaka"
+          && folded[0].severity == .critical && folded[1].name == "Paris · Partial outage", "grouped components fold into one alert: \(folded.map(\.name))")
+
+    check(Source(kind: .statuspage, url: "https://www.githubstatus.com/").alertsURL()?.absoluteString == "https://www.githubstatus.com/api/v2/summary.json", "endpoint, trailing slash")
+    check(Source(kind: .statuspage, url: "https://www.githubstatus.com").alertsURL()?.absoluteString == "https://www.githubstatus.com/api/v2/summary.json", "endpoint")
+    let sp = SourceKind.statuspage.integration
+    check(sp.normalize("https://www.githubstatus.com/incidents/abc123") == "https://www.githubstatus.com", "incident link")
+    check(sp.normalize("https://www.githubstatus.com/api/v2/summary.json") == "https://www.githubstatus.com", "summary.json link")
+    check(sp.normalize("status.openai.com") == "https://status.openai.com", "bare host")
+    check(SourceKind.statuspage.authMethods.isEmpty && SourceKind.statuspage.group == .uptime, "no auth, uptime group")
+    check(Statuspage.presets.count == 10 && Statuspage.presets.allSatisfy { sp.normalize($0.url) == $0.url }, "presets are clean base URLs")
+}
+
+func checkUptime() throws {
+    let kuma = #"""
+    # HELP monitor_status Monitor Status (1 = UP, 0= DOWN, 2= PENDING, 3= MAINTENANCE)
+    # TYPE monitor_status gauge
+    monitor_status{monitor_name="Web",monitor_type="http",monitor_url="https://example.com",monitor_hostname="null",monitor_port="null"} 1
+    monitor_status{monitor_id="7",monitor_name="DB \"main\", eu",monitor_type="port",monitor_url="https://",monitor_hostname="db.lan",monitor_port="5432"} 0
+    monitor_status{monitor_name="Queue",monitor_type="http",monitor_url="https://q.example.com",monitor_hostname="null",monitor_port="null"} 2
+    monitor_status{monitor_name="Backup",monitor_type="http",monitor_url="null",monitor_hostname="null",monitor_port="null"} 3
+    monitor_status{monitor_name="All",monitor_type="group",monitor_url="null",monitor_hostname="null",monitor_port="null"} 0
+    monitor_response_time{monitor_name="Web",monitor_type="http"} 120
+    """#
+    let kumaAlerts = try UptimeKuma.parse(kuma)
+    check(kumaAlerts.count == 2, "down and pending only: \(kumaAlerts.map(\.name))")
+    check(kumaAlerts[0].name == "DB \"main\", eu" && kumaAlerts[0].severity == .critical && kumaAlerts[0].id == "kuma:7"
+          && kumaAlerts[0].target == "db.lan" && kumaAlerts[0].summary == "Down", "down monitor with escaped name")
+    check(kumaAlerts[1].name == "Queue" && kumaAlerts[1].severity == .warning && kumaAlerts[1].target == "https://q.example.com", "pending monitor")
+    do { _ = try UptimeKuma.parse("<html>login</html>"); check(false, "no monitor_status must fail") }
+    catch { check(error as? FetchError == .unexpectedResponse, "no monitor_status is unexpected") }
+    var kumaSource = Source(kind: .uptimeKuma, url: "https://kuma.example.com", auth: .apiKey)
+    check(kumaSource.alertsURL()?.absoluteString == "https://kuma.example.com/metrics", "kuma endpoint")
+    check(kumaSource.request(credentials: Credentials(token: "key"))?.value(forHTTPHeaderField: "Authorization") == "Basic OmtleQ==", "kuma API key as basic auth")
+    check(SourceKind.uptimeKuma.integration.keyHelp(for: kumaSource)?.url.absoluteString == "https://kuma.example.com/settings/api-keys", "kuma key link")
+    kumaSource.auth = .none
+    check(kumaSource.request(credentials: Credentials(token: "key"))?.value(forHTTPHeaderField: "Authorization") == nil, "no header without apiKey auth")
+
+    let gatus = Data("""
+    [{"name":"web","group":"core","key":"core_web","results":[{"success":true,"timestamp":"2027-01-15T07:00:00Z"}]},
+     {"name":"api","group":"","key":"_api","results":[
+        {"success":true,"timestamp":"2027-01-15T06:59:00Z"},
+        {"success":false,"timestamp":"2027-01-15T07:00:00.123456789Z","errors":["dial tcp: connection refused"],"conditionResults":[{"condition":"[CONNECTED] == true","success":false}]}]},
+     {"name":"blog","group":"core","key":"core_blog","results":[
+        {"success":false,"timestamp":"2027-01-15T07:00:00Z","conditionResults":[{"condition":"[STATUS] == 200","success":true},{"condition":"[BODY].id == 43","success":false}]}]},
+     {"name":"empty","key":"x"}]
+    """.utf8)
+    let gatusAlerts = try Gatus.parse(gatus, base: "https://status.example.com")
+    check(gatusAlerts.count == 2, "two failing endpoints")
+    let api = try gatusAlerts.first { $0.name == "api" }.unwrap("api alert")
+    check(api.id == "gatus:_api" && api.target == nil && api.summary == "dial tcp: connection refused" && api.url == "https://status.example.com/endpoints/_api"
+          && api.severity == .critical, "error summary, empty group dropped")
+    check(gatusAlerts.first { $0.name == "blog" }?.summary == "[BODY].id == 43" && gatusAlerts.first { $0.name == "blog" }?.target == "core", "failed condition summary")
+    check(Source(kind: .gatus, url: "https://status.example.com/").alertsURL()?.absoluteString == "https://status.example.com/api/v1/endpoints/statuses?page=1&pageSize=1", "gatus endpoint")
+    check(SourceKind.gatus.authMethods == [.none, .basic], "gatus auth")
+
+    let hc = Data("""
+    {"checks":[
+      {"name":"New","status":"new","last_ping":null,"next_ping":null,"unique_key":"a1"},
+      {"name":"Up","status":"up","last_ping":"2027-01-15T07:00:00+00:00","unique_key":"a2"},
+      {"name":"Backup","tags":"prod db","status":"grace","last_ping":"2027-01-15T06:00:00+00:00","next_ping":"2027-01-15T07:00:00+00:00","unique_key":"a3"},
+      {"name":"Cron","tags":"","status":"down","last_ping":null,"next_ping":null,"unique_key":"a4"},
+      {"name":"Paused","status":"paused","unique_key":"a5"}]}
+    """.utf8)
+    let hcAlerts = try Healthchecks.parse(hc)
+    check(hcAlerts.map(\.id) == ["hc:a4", "hc:a3"], "down first, then grace: \(hcAlerts.map(\.id))")
+    check(hcAlerts[0].summary == "Never pinged" && hcAlerts[0].target == nil && hcAlerts[0].severity == .critical, "never pinged")
+    check(hcAlerts[1].summary?.hasPrefix("No ping since ") == true && hcAlerts[1].target == "prod db" && hcAlerts[1].activeAt != nil, "late check")
+    var hcSource = Source(kind: .healthchecks, url: "https://healthchecks.io", auth: .apiKey)
+    check(hcSource.request(credentials: Credentials(token: "k"))?.value(forHTTPHeaderField: "X-Api-Key") == "k"
+          && hcSource.request(credentials: Credentials(token: "k"))?.value(forHTTPHeaderField: "Authorization") == nil, "X-Api-Key header")
+    check(hcSource.alertsURL()?.absoluteString == "https://healthchecks.io/api/v3/checks/" && SourceKind.healthchecks.defaultURL == "https://healthchecks.io", "healthchecks endpoint and default")
+    hcSource.url = "https://hc.lan"
+    check(SourceKind.healthchecks.integration.keyHelp(for: hcSource)?.url.absoluteString == "https://hc.lan/projects/", "self-hosted key link")
+
+    let roundTrip = try Store.decoder.decode(Source.self, from: Store.encoder.encode(hcSource))
+    check(roundTrip.auth == .apiKey, "apiKey round-trips")
+    check(try Store.decoder.decode(Source.self, from: Data(#"{"url":"https://x","auth":"bearer"}"#.utf8)).auth == .bearer, "v0.4 bearer config loads")
+
+    let k = SourceKind.uptimeKuma.integration, g = SourceKind.gatus.integration, h = SourceKind.healthchecks.integration
+    check(k.normalize("https://kuma.example.com/dashboard/12") == "https://kuma.example.com", "kuma dashboard link")
+    check(k.normalize("https://kuma.example.com/metrics") == "https://kuma.example.com" && k.normalize("kuma.lan:3001/status/home") == "https://kuma.lan:3001", "kuma metrics and status page")
+    check(g.normalize("https://status.example.com/endpoints/core_web") == "https://status.example.com" && g.normalize("https://status.example.com/api/v1/endpoints/statuses") == "https://status.example.com", "gatus links")
+    check(h.normalize("https://healthchecks.io/projects/abc/checks/") == "https://healthchecks.io" && h.normalize("hc.lan/api/v3/checks/") == "https://hc.lan", "healthchecks links")
+}
+
+func checkPagerDuty() throws {
+    let incidents = Data("""
+    {"incidents":[
+      {"id":"P1","incident_number":101,"title":"DB down","status":"triggered","urgency":"high","created_at":"2027-01-15T07:00:00Z","html_url":"https://acme.pagerduty.com/incidents/P1","service":{"summary":"Postgres"}},
+      {"id":"P2","incident_number":102,"title":"Slow API","status":"triggered","urgency":"low","created_at":"2027-01-15T07:10:00Z","html_url":"https://acme.pagerduty.com/incidents/P2","service":{"summary":"API"}},
+      {"id":"P3","incident_number":103,"title":"Disk","status":"acknowledged","urgency":"high","created_at":"2027-01-15T06:00:00Z","html_url":"https://acme.pagerduty.com/incidents/P3","service":{"summary":"Storage"}}],
+     "limit":100,"offset":0,"more":false}
+    """.utf8)
+    let alerts = try PagerDuty.parse(incidents)
+    check(alerts.map(\.severity) == [.critical, .warning, .info], "PagerDuty severities: \(alerts.map(\.severity))")
+    check(alerts[0].id == "pd:P1" && alerts[0].target == "Postgres" && alerts[0].summary == "#101" && alerts[0].url == "https://acme.pagerduty.com/incidents/P1", "PagerDuty details")
+    check(alerts[2].severityLabel == "acknowledged", "acknowledged label")
+    let pd = Source(kind: .pagerduty, url: "https://api.pagerduty.com", auth: .apiKey)
+    let request = try pd.request(credentials: Credentials(token: "k")).unwrap("PagerDuty request")
+    check(request.value(forHTTPHeaderField: "Authorization") == "Token token=k" && request.value(forHTTPHeaderField: "Accept") == "application/vnd.pagerduty+json;version=2", "PagerDuty headers")
+    check(request.url?.absoluteString.contains("statuses%5B%5D=triggered&statuses%5B%5D=acknowledged") == true, "statuses[] encoded")
+    check(SourceKind.pagerduty.group == .incidents && SourceKind.pagerduty.defaultURL == "https://api.pagerduty.com", "PagerDuty group and default URL")
+    let n = SourceKind.pagerduty.integration
+    check(n.normalize("https://acme.pagerduty.com/incidents") == "https://api.pagerduty.com" && n.normalize("acme.eu.pagerduty.com") == "https://api.eu.pagerduty.com", "PagerDuty web URLs map to the API")
+    check(prod.request(credentials: Credentials())?.value(forHTTPHeaderField: "Accept") == "application/json", "other kinds keep the JSON Accept")
+}
+
+func checkDocker() async {
+    func line(_ id: String, _ state: String, _ status: String, labels: String = "") -> String {
+        #"{"ID":"\#(id)","Names":"\#(id)-name","Image":"img:\#(id)","State":"\#(state)","Status":"\#(status)","Labels":"\#(labels)"}"#
+    }
+    let output = [
+        line("healthy", "running", "Up 2 hours (healthy)"),
+        line("sick", "running", "Up 5 minutes (unhealthy)", labels: "com.docker.compose.project=shop,com.docker.compose.service=api"),
+        line("loop", "restarting", "Restarting (1) 3 seconds ago"),
+        line("dead", "dead", "Dead"),
+        line("done", "exited", "Exited (0) 2 hours ago", labels: "com.docker.compose.project=shop"),
+        line("oom", "exited", "Exited (137) 4 minutes ago", labels: "com.docker.compose.project=shop,path=/a,b"),
+        line("killed", "exited", "Exited (137) 2 weeks ago", labels: "com.docker.compose.project=shop"),
+        line("stopped", "exited", "Exited (143) 2 weeks ago", labels: "com.docker.compose.project=shop"),
+        line("crash", "exited", "Exited (139) 1 minute ago", labels: "com.docker.compose.project=shop"),
+        line("oneoff", "exited", "Exited (1) 1 hour ago"),
+        line("always", "exited", "Exited (1) 1 minute ago"),
+        line("bare", "created", "Created"),
+        "not json",
+    ].joined(separator: "\n")
+    let containers = Docker.parse(output)
+    check(containers.count == 12, "twelve containers parsed")
+    check(containers.first { $0.id == "oom" }?.labels == ["com.docker.compose.project": "shop", "path": "/a,b"], "label values with commas")
+    check(containers.first { $0.id == "bare" }?.labels.isEmpty == true, "empty labels")
+    check(Docker.exitCode("Exited (137) 4 minutes ago") == 137 && Docker.exitCode("Exited (0) 2 hours ago") == 0 && Docker.exitCode("Up 2 hours") == nil, "exit codes")
+    check(Docker.needsInspect(containers) == ["oom", "killed", "oneoff", "always"], "inspect unlabelled exits and 137s: \(Docker.needsInspect(containers))")
+    let inspected = Docker.parseInspect("oom true \nkilled false \noneoff false no\nalways false always\n")
+    check(inspected["always"] == Docker.Inspection(oomKilled: false, restartPolicy: "always") && inspected["oom"]?.oomKilled == true && inspected["oom"]?.restartPolicy == "", "inspect lines")
+    let alerts = Docker.alerts(containers, inspected: inspected)
+    check(Set(alerts.map(\.id)) == ["docker:sick", "docker:loop", "docker:dead", "docker:oom", "docker:crash", "docker:always"], "docker alert set: \(alerts.map(\.id))")
+    check(alerts.first { $0.id == "docker:oom" }?.summary == "Exited (137) 4 minutes ago · out of memory", "OOM summary")
+    let sick = alerts.first { $0.id == "docker:sick" }
+    check(sick?.severity == .critical && sick?.name == "sick-name" && sick?.target == "img:sick" && sick?.summary == "Up 5 minutes (unhealthy)"
+          && sick?.labels == ["compose_project": "shop", "compose_service": "api"], "alert details and compose labels")
+    let unknown = Docker.alerts(containers, inspected: [:])
+    check(!unknown.contains { $0.id == "docker:always" || $0.id == "docker:oom" }, "unknown policy or OOM state stays quiet")
+
+    check(Docker.validContext("") && Docker.validContext("orbstack") && Docker.validContext("desktop-linux") && !Docker.validContext("a;rm -rf"), "context validation")
+    check(!Source(kind: .docker, dockerContext: "a;rm -rf").isComplete && Source(kind: .docker).isComplete, "unsafe context is incomplete")
+    check(try! Store.decoder.decode(Source.self, from: Data(#"{"kind":"docker"}"#.utf8)).dockerContext == "", "sparse docker source")
+    check(Docker.executable { $0 == "/usr/local/bin/docker" || $0 == "/Applications/Docker.app/Contents/Resources/bin/docker" } == "/usr/local/bin/docker", "first existing docker wins")
+    check(Docker.executable { _ in false } == nil, "no docker found")
+    check(SourceKind.docker.group == .local && !SourceKind.docker.needsURL && SourceKind.docker.authMethods.isEmpty && !SourceKind.docker.checksOnly, "docker kind")
+
+    do {
+        let live = try await Fetcher.fetch(for: Source(kind: .docker), credentials: Credentials())
+        FileHandle.standardError.write(Data("docker: \(live.alerts.count) alerts\n".utf8))
+    } catch let error as FetchError {
+        check(error == .unavailable("Docker isn't running") || error == .notInstalled("docker not found · install Docker or OrbStack"), "docker error is named: \(error)")
+    } catch {
+        check(false, "unexpected docker error \(error)")
+    }
+}
+
+func checkCI() throws {
+    check(CIRepo.parse("a/b")! == ("a/b", nil) && CIRepo.parse("a/b@release")! == ("a/b", "release"), "repo and branch")
+    check(CIRepo.parse("group/sub/proj@feat@x")! == ("group/sub/proj@feat", "x"), "splits on the last @")
+    check(CIRepo.parse("nobranch") == nil && CIRepo.parse("") == nil && CIRepo.parse("@main") == nil, "invalid repos")
+    check(CIRepo.parse(" a/b@ ")! == ("a/b", nil), "empty branch is the default branch")
+
+    let normalized: [(String, String?)] = [
+        ("https://github.com/o/r", "o/r"), ("https://github.com/o/r.git", "o/r"), ("git@github.com:o/r.git", "o/r"),
+        ("https://github.com/o/r/actions/workflows/ci.yml", "o/r"), ("https://gitlab.com/g/sub/p/-/pipelines", "g/sub/p"),
+        ("o/r@release", "o/r@release"), ("https://github.com/o/r@main", "o/r@main"), ("git@gitlab.com:g/sub/p.git@dev", "g/sub/p@dev"),
+        ("https://example.com", nil), ("just text", nil),
+    ]
+    for (input, expected) in normalized { check(CIRepo.normalize(input) == expected, "normalize \(input) → \(CIRepo.normalize(input) ?? "nil")") }
+    check(GitLab.projectID("group/sub/proj") == "group%2Fsub%2Fproj" && CIRepo.encode("feature/x") == "feature%2Fx", "path encoding")
+
+    let runs = Data("""
+    {"total_count":4,"workflow_runs":[
+      {"name":"CI","workflow_id":1,"conclusion":"failure","created_at":"2027-01-15T07:00:00Z","updated_at":"2027-01-15T07:05:00Z","html_url":"https://github.com/o/r/actions/runs/4","head_commit":{"message":"Fix login\\n\\nlong body"},"actor":{"login":"mfox"}},
+      {"name":"CI","workflow_id":1,"conclusion":"success","created_at":"2027-01-15T06:00:00Z","updated_at":"2027-01-15T06:05:00Z","html_url":"https://github.com/o/r/actions/runs/3"},
+      {"name":"Release","workflow_id":2,"conclusion":"cancelled","created_at":"2027-01-15T07:10:00Z","updated_at":"2027-01-15T07:11:00Z","html_url":"https://github.com/o/r/actions/runs/6"},
+      {"name":"Release","workflow_id":2,"conclusion":"timed_out","created_at":"2027-01-15T05:00:00Z","updated_at":"2027-01-15T05:30:00Z","html_url":"https://github.com/o/r/actions/runs/2"}]}
+    """.utf8)
+    let gh = try GitHubActions.alerts(runsJSON: runs, repo: "o/r", branch: "main")
+    check(gh.map(\.id) == ["gh:o/r:1", "gh:o/r:2"], "newest decisive run per workflow: \(gh.map(\.id))")
+    check(gh[0].name == "CI" && gh[0].target == "o/r@main" && gh[0].summary == "Fix login · mfox" && gh[0].url == "https://github.com/o/r/actions/runs/4"
+          && gh[0].severity == .critical && gh[0].activeAt != nil, "GitHub alert details")
+    check(gh[1].url == "https://github.com/o/r/actions/runs/2", "cancelled run skipped for the previous one")
+    let green = Data(#"{"workflow_runs":[{"name":"CI","workflow_id":1,"conclusion":"success","created_at":"2027-01-15T08:00:00Z"},{"name":"CI","workflow_id":1,"conclusion":"failure","created_at":"2027-01-15T07:00:00Z"}]}"#.utf8)
+    check(try GitHubActions.alerts(runsJSON: green, repo: "o/r", branch: "main").isEmpty, "fixed build resolves")
+    check(try GitHubActions.defaultBranch(Data(#"{"default_branch":"trunk"}"#.utf8)) == "trunk", "GitHub default branch")
+
+    let pipelines = Data("""
+    [{"id":30,"iid":12,"status":"canceled","source":"push","updated_at":"2027-01-15T07:10:00Z","web_url":"https://gitlab.com/g/p/-/pipelines/30"},
+     {"id":29,"iid":11,"status":"failed","source":"schedule","updated_at":"2027-01-15T07:00:00Z","web_url":"https://gitlab.com/g/p/-/pipelines/29"},
+     {"id":28,"iid":10,"status":"success","source":"push"}]
+    """.utf8)
+    let gl = try GitLab.alerts(pipelinesJSON: pipelines, repo: "g/p", branch: "main")
+    check(gl.count == 1 && gl[0].id == "gl:g/p" && gl[0].name == "Pipeline failed" && gl[0].summary == "#11 · schedule"
+          && gl[0].url == "https://gitlab.com/g/p/-/pipelines/29" && gl[0].target == "g/p@main", "GitLab: canceled skipped, failed fires")
+    check(try GitLab.alerts(pipelinesJSON: Data("[]".utf8), repo: "g/p", branch: "main").isEmpty, "no pipelines")
+
+    let ghRepos = try GitHubActions.repositories(Data(#"[{"full_name":"o/new","pushed_at":"2027-01-15T07:00:00Z"},{"full_name":"o/old","pushed_at":null}]"#.utf8))
+    check(ghRepos.map(\.path) == ["o/new", "o/old"] && ghRepos[0].activity != nil, "GitHub repo list")
+    let glRepos = try GitLab.repositories(Data(#"[{"path_with_namespace":"g/sub/p","last_activity_at":"2027-01-15T07:00:00.123Z"}]"#.utf8))
+    check(glRepos.map(\.path) == ["g/sub/p"] && glRepos[0].activity != nil, "GitLab project list")
+
+    let github = Source(kind: .githubActions, url: "https://api.github.com", auth: .bearer, repos: ["o/r"])
+    let ghRequest = github.request(for: URL(string: "https://api.github.com/repos/o/r")!, credentials: Credentials(token: "t"))
+    check(ghRequest.value(forHTTPHeaderField: "Accept") == "application/vnd.github+json" && ghRequest.value(forHTTPHeaderField: "X-GitHub-Api-Version") == "2022-11-28"
+          && ghRequest.value(forHTTPHeaderField: "Authorization") == "Bearer t", "GitHub headers")
+    let gitlab = Source(kind: .gitlab, url: "https://gitlab.com", auth: .apiKey, repos: ["g/p"])
+    check(gitlab.request(for: URL(string: "https://gitlab.com/api/v4/projects/x")!, credentials: Credentials(token: "k")).value(forHTTPHeaderField: "PRIVATE-TOKEN") == "k", "GitLab PRIVATE-TOKEN")
+    check(github.isComplete && !Source(kind: .githubActions, url: "https://api.github.com").isComplete
+          && !Source(kind: .githubActions, url: "https://api.github.com", repos: ["nope"]).isComplete, "CI needs a parseable repo")
+    check(SourceKind.githubActions.authMethods == [.bearer, .command] && SourceKind.gitlab.authMethods == [.apiKey, .bearer, .command], "CI auth methods")
+    check(SourceKind.githubActions.integration.normalize("https://github.com/") == "https://api.github.com"
+          && SourceKind.githubActions.integration.normalize("https://ghe.acme.com/api/v3/") == "https://ghe.acme.com/api/v3", "GitHub URL normalize")
+    check(SourceKind.gitlab.integration.normalize("https://gitlab.com/g/p/-/pipelines") == "https://gitlab.com"
+          && SourceKind.gitlab.integration.normalize("https://git.acme.com/api/v4/") == "https://git.acme.com", "GitLab URL normalize")
+    check(GitHubActions.login(fromStatus: "github.com\n  ✓ Logged in to github.com account octocat (keyring)\n") == "octocat"
+          && GitHubActions.login(fromStatus: "✓ Logged in to github.com as octo-cat (oauth_token)") == "octo-cat"
+          && GitHubActions.login(fromStatus: "not logged in") == nil, "gh login from status")
+    check(try Store.decoder.decode(Source.self, from: Data(#"{"url":"https://prom.example.com","kind":"prometheus"}"#.utf8)).repos.isEmpty, "v0.4 source without repos")
+}
+
+func checkLoki() async throws {
+    let loki = Source(kind: .loki, url: "https://loki.example.com/", orgID: "team-a", auth: .basic, username: "reader")
+    check(loki.alertsURL()?.absoluteString == "https://loki.example.com/prometheus/api/v1/alerts", "loki alerts URL")
+    check(SourceKind.loki.usesTenant && SourceKind.loki.group == .alerting && SourceKind.loki.needsURL && !SourceKind.loki.checksOnly, "loki kind")
+    check(SourceKind.loki.authMethods.contains(.basic) && SourceKind.loki.authMethods.contains(.bearer), "loki basic and bearer")
+    let request = loki.request(credentials: Credentials(password: "pw"))
+    check(request?.value(forHTTPHeaderField: "X-Scope-OrgID") == "team-a"
+          && request?.value(forHTTPHeaderField: "Authorization") == "Basic " + Data("reader:pw".utf8).base64EncodedString(), "loki tenant and basic auth")
+    let n = SourceKind.loki.integration
+    check(n.normalize("https://loki.example.com/loki/api/v1/rules") == "https://loki.example.com"
+          && n.normalize("https://loki.example.com/prometheus/api/v1/alerts?x=1") == "https://loki.example.com"
+          && n.normalize("https://ready.example.com/ready/") == "https://ready.example.com"
+          && n.normalize("loki.example.com/api/prom/rules") == "https://loki.example.com", "loki normalize")
+    check(Loki.readyCheck(status: 200, body: Data("ready\n".utf8)).state == .ok, "loki ready")
+    let notReady = Loki.readyCheck(status: 503, body: Data("\nIngester not ready: waiting for 15s after being ready\n".utf8))
+    check(notReady.state == .crit && notReady.message == "Ingester not ready: waiting for 15s after being ready", "loki not ready")
+    check(Loki.readyCheck(status: 404, body: Data()).state == .unknown, "gateway without /ready is unknown, not critical")
+
+    let body = Data("""
+    {"status":"success","data":{"alerts":[
+     {"labels":{"alertname":"HighErrorRate","severity":"critical","job":"api"},"annotations":{"summary":"5% errors"},"state":"firing","activeAt":"2026-11-26T08:00:00.123456789Z","value":"5e-02"},
+     {"labels":{"alertname":"Slow"},"annotations":{},"state":"pending","activeAt":"2026-11-26T08:00:00Z","value":"1"}]}}
+    """.utf8)
+    let alerts = try AlertParser.prometheus(body)
+    check(alerts.count == 1 && alerts[0].name == "HighErrorRate" && alerts[0].severity == .critical && alerts[0].target == "api"
+          && alerts[0].summary == "5% errors", "loki ruler alerts map like Mimir")
+
+    let closed = listener(); close(closed.fd)
+    do {
+        _ = try await Fetcher.fetch(for: Source(kind: .loki, url: "http://127.0.0.1:\(closed.port)"), credentials: Credentials())
+        check(false, "unreachable loki must go offline")
+    } catch {
+        check(error as? FetchError == .transport("Connection refused"), "loki offline: \(error)")
+    }
+    check(try Store.decoder.decode(Source.self, from: Data(#"{"url":"https://loki.example.com","kind":"loki"}"#.utf8)).kind == .loki, "loki round-trips in config")
+}
+
 checkSeverity()
+await checkIntegrations()
 checkURLs()
 try checkParsing()
 checkStatus()
@@ -588,15 +1104,40 @@ try checkContext()
 checkChanges()
 checkFilters()
 try checkSnooze()
+try checkNotificationRules()
 try checkPaused()
 try checkHistory()
 try checkAlertmanager()
 try checkQueries()
 try await checkProbes()
+await checkPingAndSSH()
+try await checkThisMac()
+try checkStatuspage()
+try checkUptime()
+try checkPagerDuty()
+try await checkLoki()
+await checkDocker()
+try checkCI()
+do {
+    let closed = listener(); close(closed.fd)
+    let offline = Source(kind: .githubActions, url: "http://127.0.0.1:\(closed.port)", auth: .bearer, repos: ["o/a@main", "o/b@main"])
+    _ = try await Fetcher.fetch(for: offline, credentials: Credentials(token: "t"))
+    check(false, "every repo refused must take the source offline")
+} catch {
+    check(error as? FetchError == .transport("Connection refused"), "same transport error on every repo: \(error)")
+}
 print("All Velto checks passed.")
 if ProcessInfo.processInfo.environment["VELTO_NET"] != nil {
     for p in [Probe(type: .tls, target: "github.com"), Probe(type: .tls, target: "expired.badssl.com"), Probe(type: .http, target: "https://example.com"), Probe(type: .dns, target: "github.com")] {
         let c = await ProbeRunner.run(p, skipTLSVerify: false)
         FileHandle.standardError.write(Data("\(p.type) \(p.target): \(c.state) \(c.display) \(c.message ?? "")\n".utf8))
+    }
+    for preset in Statuspage.presets {
+        do {
+            let result = try await Fetcher.fetch(for: Source(name: preset.name, kind: .statuspage, url: preset.url), credentials: Credentials())
+            FileHandle.standardError.write(Data("status page \(preset.name): \(result.alerts.count) alerts\n".utf8))
+        } catch {
+            check(false, "status page \(preset.name) failed: \(error)")
+        }
     }
 }

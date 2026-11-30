@@ -1,4 +1,5 @@
 import AppKit
+import UserNotifications
 import SwiftUI
 import VeltoCore
 
@@ -10,6 +11,9 @@ struct SourceEditor: View {
     @State private var testResult: TestResult?
     @State private var testing = false
     @FocusState private var nameFocused: Bool
+    @FocusState private var urlFocused: Bool
+    /// A suggested CI source arrives with a token command and no repos: open the checklist right away.
+    private var suggestedCI: Bool { source.kind.group == .ci && source.repos.isEmpty && source.auth == .command }
 
     enum TestResult { case success(Int), failure(String) }
 
@@ -21,14 +25,31 @@ struct SourceEditor: View {
                 }
                 GlassRow(label: "Type") {
                     Picker("", selection: $source.kind) {
-                        ForEach(SourceKind.allCases, id: \.self) { Text($0.label).tag($0) }
+                        ForEach(IntegrationGroup.allCases.filter { !$0.kinds.isEmpty }, id: \.self) { group in
+                            Section(group.label) {
+                                ForEach(group.kinds, id: \.self) { Text($0.label).tag($0) }
+                            }
+                        }
                     }
                     .labelsHidden()
                     .fixedSize()
                 }
-                if source.kind != .probes {
+                if source.kind == .statuspage {
+                    GlassRow(label: "Preset", detail: "Fills in the name and URL") {
+                        Menu("Choose…") {
+                            ForEach(Statuspage.presets, id: \.url) { preset in
+                                Button(preset.name) { source.name = preset.name; source.url = preset.url }
+                            }
+                        }
+                        .menuStyle(.button)
+                        .fixedSize()
+                    }
+                }
+                if source.kind.needsURL {
                     GlassRow(label: "URL") {
-                        TextField("", text: $source.url, prompt: Text(urlPrompt)).glassField().frame(width: 360)
+                        TextField("", text: $source.url, prompt: Text(source.kind.urlPrompt)).glassField().frame(width: 360)
+                            .focused($urlFocused)
+                            .onSubmit(normalizeURL)
                     }
                 }
                 if source.kind == .prometheus {
@@ -61,11 +82,38 @@ struct SourceEditor: View {
                 }
             }
 
-            if source.kind != .probes {
-                GlassSection(title: "Authentication") {
+            if source.kind == .thisMac {
+                GlassSection(title: "This Mac", footer: "CPU is the average since the previous check, so only sustained load fires. Battery charge only counts on battery power.") {
+                    MetricRow(label: "CPU", detail: "Bad above, in %", setting: $source.thisMac.cpu)
+                    GlassRow(label: "Memory pressure", detail: "macOS levels: warning, critical") {
+                        Toggle("", isOn: $source.thisMac.memory).toggleStyle(.switch).labelsHidden()
+                    }
+                    MetricRow(label: "Disk free (/)", detail: "Bad below, in %", setting: $source.thisMac.disk)
+                    GlassRow(label: "Thermal state", detail: "macOS levels: serious, critical") {
+                        Toggle("", isOn: $source.thisMac.thermal).toggleStyle(.switch).labelsHidden()
+                    }
+                    MetricRow(label: "Battery", detail: "Bad below, in %. Hidden on Macs without a battery.", setting: $source.thisMac.battery)
+                }
+            }
+
+            if source.kind == .docker {
+                GlassSection(title: "Docker", footer: "Runs `docker ps` in your login shell. Leave the context empty for the current one.") {
+                    GlassRow(label: "Context", detail: Docker.validContext(source.dockerContext) ? nil : "Letters, digits, dots, dashes and underscores only") {
+                        TextField("", text: $source.dockerContext, prompt: Text("Optional, e.g. orbstack")).glassField().frame(width: 360)
+                    }
+                }
+            }
+
+            if source.kind.group == .ci {
+                RepoListEditor(source: $source, openChecklist: suggestedCI)
+            }
+
+            if !source.kind.authMethods.isEmpty {
+                GlassSection(title: "Authentication", footer: source.kind == .uptimeKuma
+                             ? "Create an API key in Uptime Kuma → Settings → API Keys. After the first key, /metrics stops accepting your password." : nil) {
                     GlassRow(label: "Method") {
                         Picker("", selection: $source.auth) {
-                            ForEach(AuthMethod.allCases, id: \.self) { Text($0.label).tag($0) }
+                            ForEach(source.kind.authMethods, id: \.self) { Text($0.label).tag($0) }
                         }
                         .labelsHidden()
                         .fixedSize()
@@ -77,12 +125,18 @@ struct SourceEditor: View {
                         GlassRow(label: "Token", detail: "Stored in your Keychain") {
                             SecureField("", text: $secret).glassField().frame(width: 360)
                         }
+                        keyHelpRow
                     case .command:
                         GlassRow(label: "Command", detail: "Runs in your login shell before every check. Its output is sent as a bearer token.") {
                             TextField("", text: $source.tokenCommand, prompt: Text("az account get-access-token …"))
                                 .font(.system(size: 12, design: .monospaced))
                                 .glassField().frame(width: 360)
                         }
+                    case .apiKey:
+                        GlassRow(label: "API key", detail: "Stored in your Keychain") {
+                            SecureField("", text: $secret).glassField().frame(width: 360)
+                        }
+                        keyHelpRow
                     case .basic:
                         GlassRow(label: "Username") {
                             TextField("", text: $source.username).glassField().frame(width: 360)
@@ -116,6 +170,22 @@ struct SourceEditor: View {
                 }
             }
 
+            GlassSection(title: "Notifications", footer: "Only changes what notifies. The menu, counts and status lines always show everything.") {
+                GlassRow(label: "Notify for") {
+                    Picker("", selection: $source.notify) {
+                        ForEach(NotifyLevel.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                let snoozes = monitor.config.mutes.filter { $0.sourceID == source.id && $0.until > Date() }
+                if !snoozes.isEmpty {
+                    GlassRow(label: "Snoozed", detail: snoozes.map { "\($0.alertName)\($0.alertID == nil ? " (all)" : "") until \(Format.clock($0.until))" }.joined(separator: "\n")) {
+                        Button("Unsnooze All") { monitor.removeMutes(Set(snoozes.map(\.id))) }.buttonStyle(GlassButtonStyle())
+                    }
+                }
+            }
+
             GlassSection(title: "Only check when",
                          footer: "Otherwise the source shows as paused instead of unreachable, and its cached alerts aren't counted.") {
                 GlassRow(label: "Condition") {
@@ -136,8 +206,9 @@ struct SourceEditor: View {
                 }
             }
 
+            if source.kind.needsURL || source.kind == .probes {
             GlassSection(title: "Advanced") {
-                if source.kind != .probes {
+                if source.kind.needsURL {
                     GlassRow(label: "Dashboard link", detail: "Opened from alerts that have no link of their own") {
                         TextField("", text: $source.linkURL, prompt: Text("https://grafana.example.com/alerting/list")).glassField().frame(width: 360)
                     }
@@ -147,8 +218,9 @@ struct SourceEditor: View {
                     Toggle("", isOn: $source.skipTLSVerify).toggleStyle(.switch).labelsHidden()
                 }
             }
+            }
 
-            if source.kind != .probes {
+            if !source.kind.checksOnly {
                 HStack(spacing: 14) {
                     Button { test() } label: {
                         Label(testing ? "Testing…" : "Test Connection", systemImage: "bolt.horizontal")
@@ -165,6 +237,12 @@ struct SourceEditor: View {
             secret = Secrets.read(source.id) ?? ""
             if source.name.isEmpty && source.url.isEmpty { nameFocused = true }
         }
+        .onChange(of: source.kind) { kind in
+            if !kind.authMethods.isEmpty, !kind.authMethods.contains(source.auth) { source.auth = kind.authMethods[0] }
+            if kind.authMethods.isEmpty { source.auth = .none }
+            if source.url.isEmpty, let url = kind.defaultURL { source.url = url }
+        }
+        .onChange(of: urlFocused) { focused in if !focused { normalizeURL() } }
         .onChange(of: source) { new in
             testResult = nil
             monitor.update { config in
@@ -202,21 +280,28 @@ struct SourceEditor: View {
         }
     }
 
-    private var urlPrompt: String {
-        switch source.kind {
-        case .prometheus: "https://prometheus.example.com"
-        case .mimir: "https://mimir.example.com"
-        case .grafana: "https://grafana.example.com"
-        case .alertmanager: "https://alertmanager.example.com"
-        case .probes: ""
+    private func normalizeURL() {
+        let clean = source.kind.integration.normalize(source.url)
+        if clean != source.url { source.url = clean }
+    }
+
+    /// "Get a key" and which permission to pick, under the key field.
+    @ViewBuilder private var keyHelpRow: some View {
+        if let help = source.kind.integration.keyHelp(for: source) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Link("Get a key ↗", destination: help.url).font(.system(size: 12, weight: .medium))
+                Text(help.text).font(.system(size: 11.5)).foregroundStyle(Glass.muted.opacity(0.8)).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
         }
     }
 
-    private var urlHelp: String {
+    private var urlHelp: String? {
+        guard source.kind.needsURL else { return nil }
         guard let url = source.alertsURL() else {
             return source.kind == .alertmanager
                 ? "Enter the base URL, e.g. https://alertmanager.example.com or https://mimir.example.com/alertmanager"
-                : "Enter the base URL, starting with https://"
+                : "Enter the base URL, starting with https://. Pasting a page URL works too."
         }
         return "Velto reads \(url.absoluteString)"
     }
@@ -228,7 +313,7 @@ struct SourceEditor: View {
             let result = await Monitor.test(source)
             testing = false
             switch result {
-            case .success(let alerts): testResult = .success(alerts.count)
+            case .success(let result): testResult = .success(result.alerts.count + result.checks.filter(\.state.isBreach).count)
             case .failure(let error): testResult = .failure((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
             }
         }
@@ -340,6 +425,149 @@ private struct ProbeEditor: View {
     }
 }
 
+/// The repositories a CI source watches, plus a checklist of the user's recent ones.
+private struct RepoListEditor: View {
+    @Binding var source: Source
+    let openChecklist: Bool
+    @State private var showChecklist = false
+
+    var body: some View {
+        GlassSection(title: "Repositories", footer: "Paste a repo URL or owner/repo, optionally @branch. Without a branch, Velto watches the default branch.") {
+            ForEach(source.repos.indices, id: \.self) { index in
+                RepoRow(text: Binding(get: { index < source.repos.count ? source.repos[index] : "" },
+                                      set: { if index < source.repos.count { source.repos[index] = $0 } }),
+                        prompt: source.kind == .gitlab ? "group/project" : "owner/repo") {
+                    source.repos.remove(at: index)
+                }
+            }
+            HStack(spacing: 10) {
+                Button { source.repos.append("") } label: { Label("Add Repository", systemImage: "plus") }
+                    .buttonStyle(GlassButtonStyle())
+                Button { showChecklist = true } label: { Label("Add from Your Repositories", systemImage: "checklist") }
+                    .buttonStyle(GlassButtonStyle())
+                    .disabled(source.baseURL == nil)
+                    .popover(isPresented: $showChecklist, arrowEdge: .bottom) {
+                        RepoChecklist(source: source) { picked in source.repos.removeAll { $0.trimmingCharacters(in: .whitespaces).isEmpty }; source.repos += picked }
+                    }
+                Spacer()
+            }
+        }
+        .onAppear { if openChecklist { showChecklist = true } }
+    }
+}
+
+private struct RepoRow: View {
+    @Binding var text: String
+    let prompt: String
+    let remove: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            TextField("", text: $text, prompt: Text(prompt))
+                .font(.system(size: 12, design: .monospaced))
+                .glassField()
+                .focused($focused)
+                .onSubmit(clean)
+            if !text.trimmingCharacters(in: .whitespaces).isEmpty, CIRepo.parse(text) == nil {
+                Text("Not a repository").font(.system(size: 12)).foregroundStyle(Glass.warning)
+            }
+            Button(role: .destructive, action: remove) { Image(systemName: "trash") }
+                .buttonStyle(GlassButtonStyle(destructive: true))
+                .help("Remove repository")
+        }
+        .onChange(of: focused) { if !$0 { clean() } }
+        .onChange(of: text) { new in
+            // A pasted URL is cleaned at once; typing "owner/repo" is left alone.
+            if new.contains("://") || new.hasPrefix("git@"), let path = CIRepo.normalize(new), path != new { text = path }
+        }
+    }
+
+    private func clean() {
+        if let path = CIRepo.normalize(text), path != text { text = path }
+    }
+}
+
+/// The user's 30 most recently active repositories, loaded when opened. Repos already watched are ticked
+/// and can't be unticked here.
+private struct RepoChecklist: View {
+    let source: Source
+    let add: ([String]) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var choices: [RepoChoice] = []
+    @State private var picked: Set<String> = []
+    @State private var error: String?
+    @State private var loading = true
+
+    private var watched: Set<String> { Set(source.repos.compactMap { CIRepo.parse($0)?.path }) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if loading {
+                ProgressView().controlSize(.small).frame(maxWidth: .infinity)
+            } else if let error {
+                Text(error).font(.system(size: 12)).foregroundStyle(Glass.critical).fixedSize(horizontal: false, vertical: true)
+            } else if choices.isEmpty {
+                Text("No repositories found for this account.").font(.system(size: 12)).foregroundStyle(Glass.muted)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(choices) { choice in
+                            let already = watched.contains(choice.path)
+                            Toggle(isOn: Binding(get: { already || picked.contains(choice.path) },
+                                                 set: { on in if on { picked.insert(choice.path) } else { picked.remove(choice.path) } })) {
+                                HStack {
+                                    Text(choice.path).font(.system(size: 12, design: .monospaced))
+                                    Spacer(minLength: 12)
+                                    if let at = choice.activity { Text(Format.ago(at)).font(.system(size: 11)).foregroundStyle(Glass.muted) }
+                                }
+                            }
+                            .toggleStyle(.checkbox)
+                            .disabled(already)
+                        }
+                    }
+                }
+                .frame(maxHeight: 320)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                Button("Add \(picked.count)") { add(choices.map(\.path).filter(picked.contains)); dismiss() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(picked.isEmpty)
+            }
+        }
+        .padding(14)
+        .frame(width: 380)
+        .task {
+            do { choices = try await Monitor.repositories(for: source) }
+            catch { self.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription }
+            loading = false
+        }
+    }
+}
+
+/// A local metric with a switch and, while on, its warn and crit thresholds.
+private struct MetricRow: View {
+    let label: String
+    let detail: String
+    @Binding var setting: MetricSetting
+
+    var body: some View {
+        GlassRow(label: label, detail: detail) {
+            HStack(spacing: 8) {
+                if setting.enabled {
+                    Text("warn").font(.system(size: 12)).foregroundStyle(Glass.muted)
+                    ThresholdField(value: $setting.warn)
+                    Text("crit").font(.system(size: 12)).foregroundStyle(Glass.muted)
+                    ThresholdField(value: $setting.crit)
+                }
+                Toggle("", isOn: $setting.enabled).toggleStyle(.switch).labelsHidden()
+            }
+        }
+    }
+}
+
 /// An optional number. Keeps its own text so "0." survives while typing; empty means no threshold.
 private struct ThresholdField: View {
     @Binding var value: Double?
@@ -357,13 +585,18 @@ private struct ThresholdField: View {
     }
 }
 
-/// App preferences: checking, notifications, integrations, Pulse import.
+/// App preferences: checking, notifications, snoozes, integrations, backup, Pulse import.
 struct SettingsForm: View {
     @ObservedObject var monitor: Monitor
     let notifier: Notifier
     @AppStorage(Notifier.enabledKey) private var notify = true
+    @AppStorage(AppDelegate.menuBarCountKey) private var menuBarCount = true
+    @AppStorage(HotKey.enabledKey) private var globalShortcut = false
     @State private var launchAtLogin = LoginItem.isEnabled
     @State private var loginError: String?
+    @State private var authorization: UNAuthorizationStatus?
+    @State private var backupNote: String?
+    @State private var testResult: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -376,8 +609,14 @@ struct SettingsForm: View {
                     Button("Got It") { monitor.importNotes = [] }.buttonStyle(GlassButtonStyle())
                 }
             }
+            if notify, authorization == .denied {
+                Banner(icon: "bell.slash.fill", color: Glass.warning, title: "macOS is blocking Velto's notifications",
+                       text: "Allow them in System Settings → Notifications → Velto.") {
+                    Button("Open Settings") { Notifier.openSystemSettings() }.buttonStyle(GlassButtonStyle())
+                }
+            }
 
-            GlassSection(title: "Checking") {
+            GlassSection(title: "General") {
                 GlassRow(label: "Check every") {
                     Picker("", selection: Binding(get: { monitor.config.refreshSeconds },
                                                   set: { value in monitor.update { $0.refreshSeconds = value } })) {
@@ -395,19 +634,83 @@ struct SettingsForm: View {
                             catch { loginError = error.localizedDescription; launchAtLogin = LoginItem.isEnabled }
                         }
                 }
+                GlassRow(label: "Show count in the menu bar", detail: "Off shows only the icon, dimmed when a check is stale or failing") {
+                    Toggle("", isOn: $menuBarCount).toggleStyle(.switch).labelsHidden()
+                }
+                GlassRow(label: "Open the menu with \(HotKey.display)", detail: "Works from any app. Right-click the menu bar icon for quick actions.") {
+                    Toggle("", isOn: $globalShortcut).toggleStyle(.switch).labelsHidden()
+                }
+            }
+
+            GlassSection(title: "Notifications") {
                 GlassRow(label: "Notify when an alert starts firing") {
                     Toggle("", isOn: $notify).toggleStyle(.switch).labelsHidden()
                         .onChange(of: notify) { on in if on { notifier.requestAuthorization() } }
                 }
-                GlassRow(label: "Notify when alerts resolve") {
-                    Toggle("", isOn: Binding(get: { monitor.config.notifyResolved },
-                                             set: { value in monitor.update { $0.notifyResolved = value } }))
-                        .toggleStyle(.switch).labelsHidden()
-                        .disabled(!notify)
+                Group {
+                    GlassRow(label: "Only for", detail: "Alerts without a severity always notify") {
+                        Picker("", selection: binding(\.notifyMinimum)) {
+                            Text("All alerts").tag(Severity.none)
+                            Text("Warning and critical").tag(Severity.warning)
+                            Text("Critical").tag(Severity.critical)
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                    }
+                    GlassRow(label: "Play a sound for") {
+                        Picker("", selection: binding(\.sound)) {
+                            ForEach(NotifySound.allCases, id: \.self) { Text($0.label).tag($0) }
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                    }
+                    GlassRow(label: "Remind me while critical alerts keep firing") {
+                        Picker("", selection: binding(\.remindMinutes)) {
+                            Text("Never").tag(Int?.none)
+                            ForEach(Config.remindChoices, id: \.self) { minutes in
+                                Text(minutes < 60 ? "Every \(minutes) minutes" : minutes == 60 ? "Every hour" : "Every \(minutes / 60) hours").tag(Int?.some(minutes))
+                            }
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                    }
+                    GlassRow(label: "Notify when alerts resolve") {
+                        Toggle("", isOn: binding(\.notifyResolved)).toggleStyle(.switch).labelsHidden()
+                    }
+                    GlassRow(label: "Notify when a source is unreachable", detail: "After two failed checks in a row, and again when it's back") {
+                        Toggle("", isOn: binding(\.notifyOffline)).toggleStyle(.switch).labelsHidden()
+                    }
+                    GlassRow(label: "Pause notifications", detail: pauseDetail) {
+                        if monitor.config.notificationsPaused() {
+                            Button("Resume") { monitor.pauseNotifications(until: nil) }.buttonStyle(GlassButtonStyle())
+                        } else {
+                            Menu("Pause…") {
+                                ForEach(Snooze.presets(), id: \.label) { preset in
+                                    Button(preset.label) { monitor.pauseNotifications(until: preset.until) }
+                                }
+                            }
+                            .menuStyle(.button)
+                            .fixedSize()
+                        }
+                    }
+                    HStack(spacing: 10) {
+                        Button {
+                            testResult = "Sending…"
+                            Task { testResult = await notifier.postTest(); refreshAuthorization() }
+                        } label: { Label("Send Test Notification", systemImage: "bell.badge") }
+                            .buttonStyle(GlassButtonStyle())
+                        Button("macOS Notification Settings…") { Notifier.openSystemSettings() }
+                            .buttonStyle(GlassButtonStyle())
+                        Spacer()
+                    }
+                    if let testResult {
+                        Text(testResult).font(.system(size: 12)).foregroundStyle(Glass.muted).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
+                .disabled(!notify)
             }
 
-            GlassSection(title: "Quiet hours", footer: "Pauses notifications only. Counts, the menu and status lines stay accurate.") {
+            GlassSection(title: "Quiet hours", footer: "Pauses notifications every day. Counts, the menu and status lines stay accurate.") {
                 GlassRow(label: "Pause notifications") {
                     Toggle("", isOn: Binding(get: { monitor.config.quietHours != nil },
                                              set: { on in monitor.update { $0.quietHours = on ? QuietHours() : nil } }))
@@ -419,6 +722,24 @@ struct SettingsForm: View {
                     GlassRow(label: "Let critical alerts through") {
                         Toggle("", isOn: Binding(get: { quiet.allowCritical }, set: { value in monitor.update { $0.quietHours?.allowCritical = value } }))
                             .toggleStyle(.switch).labelsHidden()
+                    }
+                }
+            }
+
+            let snoozes = monitor.config.mutes.filter { $0.until > Date() }.sorted { $0.until < $1.until }
+            if !snoozes.isEmpty {
+                GlassSection(title: "Snoozed", footer: "Local only. Snoozed alerts still show, dimmed, but don't count or notify.") {
+                    ForEach(snoozes) { mute in
+                        GlassRow(label: mute.alertName + (mute.alertID == nil ? " (every alert with this name)" : ""),
+                                 detail: [sourceName(mute.sourceID), "until \(Format.clock(mute.until))"].compactMap { $0 }.joined(separator: " · ")) {
+                            Button("Unsnooze") { monitor.removeMutes([mute.id]) }.buttonStyle(GlassButtonStyle())
+                        }
+                    }
+                    if snoozes.count > 1 {
+                        HStack {
+                            Button("Unsnooze All") { monitor.removeMutes() }.buttonStyle(GlassButtonStyle())
+                            Spacer()
+                        }
                     }
                 }
             }
@@ -437,6 +758,16 @@ struct SettingsForm: View {
                 #!/bin/bash
                 exec \(cliPath) status --format xbar
                 """)
+            }
+
+            GlassSection(title: "Backup", footer: backupNote ?? "Sources and their settings as JSON. Tokens and passwords stay in your Keychain and aren't exported.") {
+                GlassRow(label: "Sources") {
+                    HStack(spacing: 8) {
+                        Button("Import…", action: importSources).buttonStyle(GlassButtonStyle())
+                        Button("Export…", action: exportSources).buttonStyle(GlassButtonStyle())
+                            .disabled(monitor.config.sources.isEmpty)
+                    }
+                }
             }
 
             if FileManager.default.fileExists(atPath: Store.pulseConfigURL.path) {
@@ -459,6 +790,57 @@ struct SettingsForm: View {
                     .buttonStyle(GlassButtonStyle())
             }
             .glassCard(padding: 16)
+        }
+        .task { refreshAuthorization() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refreshAuthorization() }
+    }
+
+    /// A config field as a binding that saves through the monitor.
+    private func binding<Value>(_ path: WritableKeyPath<Config, Value>) -> Binding<Value> {
+        Binding(get: { monitor.config[keyPath: path] }, set: { value in monitor.update { $0[keyPath: path] = value } })
+    }
+
+    private var pauseDetail: String {
+        guard let until = monitor.config.notificationsPausedUntil, monitor.config.notificationsPaused() else {
+            return "A one-off break, separate from quiet hours"
+        }
+        return "Paused until \(Format.clock(until))"
+    }
+
+    private func sourceName(_ id: UUID) -> String? { monitor.config.sources.first { $0.id == id }?.displayName }
+
+    private func refreshAuthorization() {
+        Task {
+            // The prompt answer arrives a moment after the request.
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            authorization = await notifier.authorization()
+        }
+    }
+
+    private func exportSources() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "velto-sources.json"
+        panel.allowedContentTypes = [.json]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try Backup.export(monitor.config.sources).write(to: url, options: .atomic)
+            backupNote = "Exported \(Format.count(monitor.config.sources.count, "source")) to \(url.lastPathComponent)."
+        } catch {
+            backupNote = "Export failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func importSources() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let added = try monitor.importSources(try Data(contentsOf: url))
+            backupNote = added == 0 ? "Nothing new: every source in \(url.lastPathComponent) is already here."
+                : "Imported \(Format.count(added, "source")). Add tokens or passwords in each source's editor."
+        } catch {
+            backupNote = "That file isn't a Velto backup or config.json."
         }
     }
 

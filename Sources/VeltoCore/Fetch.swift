@@ -4,7 +4,11 @@ import Foundation
 public struct Credentials: Sendable {
     public var token: String?
     public var password: String?
-    public init(token: String? = nil, password: String? = nil) { self.token = token; self.password = password }
+    /// Overrides `Source.username` when it is empty, e.g. from `LOKI_USERNAME`.
+    public var username: String?
+    public init(token: String? = nil, password: String? = nil, username: String? = nil) {
+        self.token = token; self.password = password; self.username = username
+    }
 }
 
 public enum FetchError: LocalizedError, Equatable {
@@ -13,6 +17,10 @@ public enum FetchError: LocalizedError, Equatable {
     case unexpectedResponse
     case transport(String)
     case credentials(String)
+    /// A local tool is missing, e.g. "docker not found · install Docker or OrbStack".
+    case notInstalled(String)
+    /// A local tool or service answered but can't be used right now, e.g. "Docker isn't running".
+    case unavailable(String)
 
     /// Short, human and free of secrets: these end up in the menu, the CLI and the snapshot file.
     public var errorDescription: String? {
@@ -25,30 +33,15 @@ public enum FetchError: LocalizedError, Equatable {
         case .unexpectedResponse: "Unexpected response · is this the right source type?"
         case .transport(let message): message
         case .credentials(let message): message
+        case .notInstalled(let message): message
+        case .unavailable(let message): message
         }
     }
 }
 
 extension Source {
-    /// The alerts endpoint for this source type. Tolerates trailing slashes and a Mimir URL that already
-    /// ends in `/prometheus`, the two most common copy-paste variants.
-    public func alertsURL() -> URL? {
-        var base = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        while base.hasSuffix("/") { base.removeLast() }
-        guard let parsed = URL(string: base), parsed.scheme == "http" || parsed.scheme == "https", parsed.host != nil else { return nil }
-        switch kind {
-        case .prometheus:
-            return URL(string: base + "/api/v1/alerts")
-        case .mimir:
-            return URL(string: base + (base.hasSuffix("/prometheus") ? "" : "/prometheus") + "/api/v1/alerts")
-        case .grafana:
-            return URL(string: base + "/api/alertmanager/grafana/api/v2/alerts?active=true&silenced=false&inhibited=false")
-        case .alertmanager:
-            return URL(string: base + "/api/v2/alerts?active=true&silenced=false&inhibited=false")
-        case .probes:
-            return nil // probes carry their own targets
-        }
-    }
+    /// The alerts endpoint for this source type, from its integration. Nil for kinds that read no alerts URL.
+    public func alertsURL() -> URL? { kind.integration.endpoint(for: self) }
 
     /// The Prometheus HTTP API root: `{base}/api/v1` for Prometheus, `{base}/prometheus/api/v1` for Mimir.
     public var prometheusAPI: String? {
@@ -77,11 +70,11 @@ extension Source {
         }
     }
 
-    /// Has a usable URL, or for probes at least one target. Incomplete sources are skipped by the poller
+    /// Has what its kind needs: a usable URL, or for probes at least one target. Incomplete sources are skipped by the poller
     /// and left out of the snapshot.
-    public var isComplete: Bool {
-        kind == .probes ? probes.contains { !$0.target.trimmingCharacters(in: .whitespaces).isEmpty } : alertsURL() != nil
-    }
+    public var isComplete: Bool { kind.integration.isComplete(self) }
+    /// Checked on every refresh: filled in and not switched off.
+    public var isActive: Bool { enabled && isComplete }
 
     public func request(credentials: Credentials) -> URLRequest? {
         alertsURL().map { request(for: $0, credentials: credentials) }
@@ -91,6 +84,7 @@ extension Source {
     public func request(for url: URL, credentials: Credentials) -> URLRequest {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        for (name, value) in kind.integration.headers { request.setValue(value, forHTTPHeaderField: name) }
         authorize(&request, credentials: credentials)
         return request
     }
@@ -100,8 +94,11 @@ extension Source {
         case .none: break
         case .bearer, .command:
             if let token = credentials.token, !token.isEmpty { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        case .apiKey:
+            if let key = credentials.token, !key.isEmpty { kind.integration.authorize(apiKey: key, &request) }
         case .basic:
-            let pair = Data("\(username):\(credentials.password ?? "")".utf8).base64EncodedString()
+            let user = username.isEmpty ? (credentials.username ?? "") : username
+            let pair = Data("\(user):\(credentials.password ?? "")".utf8).base64EncodedString()
             request.setValue("Basic \(pair)", forHTTPHeaderField: "Authorization")
         }
         let tenant = orgID.trimmingCharacters(in: .whitespaces)
@@ -196,15 +193,9 @@ public enum Fetcher {
         return try source.kind.canSilence ? AlertParser.alertmanagerV2(data) : AlertParser.prometheus(data)
     }
 
-    /// Alerts and every pinned query, concurrently. Only the alerts request decides whether the source is
-    /// offline; a failing query marks just its own check unknown.
+    /// One check of a source, by its integration.
     public static func fetch(for source: Source, credentials: Credentials) async throws -> SourceResult {
-        // Each probe carries its own state, so a probes source is never "offline" as a whole.
-        if source.kind == .probes { return SourceResult(checks: await ProbeRunner.run(source.probes, skipTLSVerify: source.skipTLSVerify)) }
-        async let targets = targetCheck(for: source, credentials: credentials)
-        async let checks = queryChecks(for: source, credentials: credentials)
-        let alerts = try await alerts(for: source, credentials: credentials)
-        return SourceResult(alerts: alerts, checks: [await targets].compactMap { $0 } + (await checks))
+        try await source.kind.integration.fetch(source, credentials: credentials)
     }
 
     /// "Targets up 214/216" from `/api/v1/targets`, when the source watches targets.

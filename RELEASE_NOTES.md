@@ -1,3 +1,36 @@
+# Velto v0.5.0
+
+## New
+
+- Add Source suggests sources found on this Mac; the empty Sources page offers them as one-click buttons
+- The source type picker is grouped (Alerting, Uptime, Incidents, CI, Local), and pasted page URLs are cleaned up to the base URL
+- The source editor shows the live state under the title (`Connected · 2 firing · checked 4s ago`), so testing is optional
+- This Mac source: CPU, memory pressure, disk free, thermal state and battery as checks, with the busiest processes named when CPU or memory is high
+- Ping and SSH probes: packet loss and latency without root, and the SSH server version
+- Status page source for any Atlassian Statuspage, with presets for GitHub, Cloudflare, OpenAI, Claude and more: open incidents and unreported outages as alerts
+- Uptime Kuma, Gatus and Healthchecks.io sources
+- PagerDuty source: triggered and acknowledged incidents, by urgency
+- Grafana Loki source: firing ruler alerts, tenant, and a Ready check from `/ready`
+- Docker source: unhealthy, restarting, dead and crashed containers, through Docker Desktop, OrbStack, Colima or any `docker context`
+- GitHub Actions and GitLab sources: a failed default-branch run is an alert until the build is green, with one-click setup from a signed-in `gh` and a checklist of your recent repositories
+- API key authentication, sent the way each service expects, with a "Get a key" link next to the field
+
+## Quality of life
+
+- Notifications: minimum severity, per-source level (all, critical only, off), sound choice, reminders for critical alerts that keep firing, and optional unreachable/back-online notices
+- Pause notifications for 1 hour, 4 hours or until tomorrow from the menu, the window or the right-click menu, with a Resume banner
+- Notification actions: Snooze 4 Hours and Open in Browser; summaries offer Snooze All and Pause; resolved alerts leave Notification Center and resolve notices say how long they fired
+- Send Test Notification, and a warning when macOS blocks Velto's notifications
+- Snooze All firing alerts at once, Unsnooze All, and a Snoozed list in Settings and each source's editor
+- Right-click the menu bar icon for quick actions; optional ⌃⌥V shortcut; option to hide the count in the menu bar
+- The menu footer has a Check Now button and a notifications bell; a source page links to its editor
+- Turn sources off without removing them, duplicate and reorder them; removing a source asks first
+- ⌘1–⌘4, ⌘N and ⌘F in the window; History covers 24 hours or 7 days, with search and per-day counts
+- Export and import sources as JSON (secrets stay in the Keychain)
+- Docker: "Docker isn't running" is recognized from newer CLIs, e.g. with OrbStack stopped
+
+---
+
 # Velto v0.4.0
 
 ## New

@@ -21,7 +21,7 @@
 
 ### Know what needs attention
 
-See how many alerts are firing across your sources. Velto can notify you when an alert starts firing and marks cached results when a source is unreachable.
+See how many alerts are firing across your sources, from Prometheus, Grafana, Loki, Uptime Kuma, Gatus, Healthchecks.io and PagerDuty to the status pages of GitHub, Cloudflare and other services you depend on. Velto can notify you when an alert starts firing and marks cached results when a source is unreachable.
 
 ![Generated view of Velto’s Alerts window with firing alerts grouped by source, search and severity filters](Branding/README/screen-controls.png)
 
@@ -31,9 +31,9 @@ See how many alerts are firing across your sources. Velto can notify you when an
 
 ![Generated view of Velto’s Settings window showing the check interval, notifications, quiet hours and terminal integrations](Branding/README/screen-settings.png)
 
-**Keep status in your workflow.** Run `velto alerts` in your terminal or add a status line to Starship, xbar or SwiftBar. They read Velto’s local cache without polling your servers.
+**Keep status in your workflow.** Run `velto alerts` in your terminal or add a status line to Starship, xbar or SwiftBar. They read Velto’s local cache without polling your servers. Add a GitHub Actions or GitLab source to hear when your default branch breaks.
 
-**Watch your own metrics.** Pin a PromQL query to a Prometheus or Grafana Mimir source and set thresholds for the values you care about. Add direct probes for services outside your monitoring stack.
+**Watch your own metrics.** Pin a PromQL query to a Prometheus or Grafana Mimir source and set thresholds for the values you care about. Add direct probes for services outside your monitoring stack. Add **This Mac** to keep an eye on CPU, memory pressure, disk, heat and battery. Add **Docker** to hear when a container turns unhealthy or crashes.
 
 ### Get Velto
 

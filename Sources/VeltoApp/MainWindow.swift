@@ -35,7 +35,12 @@ final class MainNavigation: ObservableObject {
             sourcePath = [blank.id]
             return
         }
-        let source = Source(name: "", kind: .prometheus)
+        add(Source(name: "", kind: .prometheus), in: monitor)
+    }
+
+    /// Adds a prefilled source, such as a suggestion, and opens its editor.
+    func add(_ source: Source, in monitor: Monitor) {
+        pane = .sources
         monitor.update { $0.sources.append(source) }
         sourcePath = [source.id]
     }
@@ -206,20 +211,35 @@ private struct HeaderActions: View {
             .keyboardShortcut("r")
             .help("Check all sources now")
 
+            let pausedUntil = monitor.config.notificationsPausedUntil.flatMap { $0 > Date() ? $0 : nil }
             Menu {
                 Toggle("Notify When an Alert Starts Firing", isOn: $notify)
                     .onChange(of: notify) { on in if on { notifier.requestAuthorization() } }
                 Divider()
-                Button("Notification Settings…") {
-                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!)
+                if let pausedUntil {
+                    Button("Resume Notifications (paused until \(Format.clock(pausedUntil)))") { monitor.pauseNotifications(until: nil) }
+                } else {
+                    Menu("Pause Notifications") {
+                        ForEach(Snooze.presets(), id: \.label) { preset in
+                            Button(preset.label) { monitor.pauseNotifications(until: preset.until) }
+                        }
+                    }
                 }
-            } label: { GlassIconLabel(systemImage: notify ? "bell" : "bell.slash") }
+                if Status(snapshot: monitor.snapshot).firing > 0 {
+                    Menu("Snooze All Firing") {
+                        ForEach(Snooze.presets(), id: \.label) { preset in Button(preset.label) { monitor.snoozeAll(until: preset.until) } }
+                    }
+                }
+                Divider()
+                Button("Send Test Notification") { Task { _ = await notifier.postTest() } }
+                Button("macOS Notification Settings…") { Notifier.openSystemSettings() }
+            } label: { GlassIconLabel(systemImage: notify && pausedUntil == nil ? "bell" : "bell.slash") }
                 // .button + .plain draws the label as-is; borderlessButton would strip the glass circle.
                 .menuStyle(.button)
                 .buttonStyle(.plain)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .help("Notifications")
+                .help(pausedUntil.map { "Notifications paused until \(Format.clock($0))" } ?? "Notifications")
 
             Menu {
                 Button("Show in Menu Bar") { actions.showMenu() }
@@ -301,6 +321,13 @@ private struct OverviewPage: View {
                     Text(sentence(status)).font(.system(size: 15)).foregroundStyle(Glass.muted)
                 }
                 .animation(Glass.easeOut(), value: status.headline)
+                if let until = monitor.config.notificationsPausedUntil, until > Date() {
+                    HStack(spacing: 10) {
+                        Image(systemName: "bell.slash.fill").foregroundStyle(Theme.markIris)
+                        Text("Notifications paused until \(Format.clock(until))").font(.system(size: 13)).foregroundStyle(Glass.muted)
+                        Button("Resume") { monitor.pauseNotifications(until: nil) }.buttonStyle(GlassButtonStyle())
+                    }
+                }
             }
             Spacer(minLength: 0)
             VeltoMark().frame(width: 132, height: 132).padding(.trailing, 20)
@@ -498,9 +525,11 @@ private struct AlertsPage: View {
     let header: HeaderActions
     @State private var filter = AlertFilter()
     @AppStorage("windowGroupByName") private var groupByName = false
+    @FocusState private var searchFocused: Bool
     @State private var expanded: Set<String> = []
     @State private var showHistory = false
     @State private var history: [HistoryEvent] = []
+    @AppStorage("historyDays") private var historyDays = 1
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
@@ -510,12 +539,32 @@ private struct AlertsPage: View {
                 header
             } content: {
                 VStack(alignment: .leading, spacing: 22) {
-                    HStack {
+                    HStack(spacing: 12) {
                         GlassSegments(options: [("Firing", false), ("History", true)], selection: $showHistory)
+                        if showHistory {
+                            GlassSegments(options: [("24 hours", 1), ("7 days", 7)], selection: $historyDays)
+                            search(prompt: "Search history")
+                        }
                         Spacer()
+                        if !showHistory, status.firing > 0 {
+                            Menu {
+                                ForEach(Snooze.presets(now: context.date), id: \.label) { preset in
+                                    Button(preset.label) { monitor.snoozeAll(until: preset.until) }
+                                }
+                            } label: { Label("Snooze All", systemImage: "moon.zzz") }
+                                .menuStyle(.button)
+                                .buttonStyle(GlassButtonStyle())
+                                .menuIndicator(.hidden)
+                                .fixedSize()
+                                .help("Snooze every firing alert. Counts update; nothing is sent upstream.")
+                        }
+                        if !showHistory, status.snoozed > 0 {
+                            Button { monitor.removeMutes() } label: { Label("Unsnooze All (\(status.snoozed))", systemImage: "bell") }
+                                .buttonStyle(GlassButtonStyle())
+                        }
                     }
                     if showHistory {
-                        HistoryList(events: history, now: context.date)
+                        HistoryList(events: history.filter(matchesSearch), now: context.date, range: historyDays)
                     } else {
                         filters
                         if groups.isEmpty {
@@ -534,29 +583,42 @@ private struct AlertsPage: View {
             }
         }
         .onChange(of: showHistory) { _ in loadHistory() }
+        .onChange(of: historyDays) { _ in loadHistory() }
         .onChange(of: monitor.snapshot.checkedAt) { _ in if showHistory { loadHistory() } }
     }
 
     private func loadHistory() {
-        history = History.load(since: Date().addingTimeInterval(-86400)).reversed()
+        history = History.load(since: Date().addingTimeInterval(-86400 * Double(historyDays))).reversed()
+    }
+
+    private func matchesSearch(_ event: HistoryEvent) -> Bool {
+        let query = filter.text.trimmingCharacters(in: .whitespaces)
+        return query.isEmpty || [event.name, event.source, event.target].contains { $0?.localizedCaseInsensitiveContains(query) == true }
+    }
+
+    /// One search field for both tabs, focused with ⌘F.
+    private func search(prompt: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Glass.muted)
+            TextField(prompt, text: $filter.text).textFieldStyle(.plain).focused($searchFocused)
+            if !filter.text.isEmpty {
+                Button { filter.text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Glass.muted) }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(.cancelAction)
+            }
+        }
+        .font(.system(size: 13))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Capsule().fill(.black.opacity(0.25)))
+        .overlay(Capsule().strokeBorder(.white.opacity(0.08)))
+        .frame(maxWidth: 360)
+        .background(Button("") { searchFocused = true }.keyboardShortcut("f").hidden())
     }
 
     private var filters: some View {
         HStack(spacing: 12) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundStyle(Glass.muted)
-                TextField("Search alerts, targets or labels", text: $filter.text).textFieldStyle(.plain)
-                if !filter.text.isEmpty {
-                    Button { filter.text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Glass.muted) }
-                        .buttonStyle(.plain)
-                }
-            }
-            .font(.system(size: 13))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Capsule().fill(.black.opacity(0.25)))
-            .overlay(Capsule().strokeBorder(.white.opacity(0.08)))
-            .frame(maxWidth: 360)
+            search(prompt: "Search alerts, targets or labels")
             GlassSegments(options: [("All", Severity.none), ("Critical", .critical), ("Warning+", .warning)], selection: $filter.minimum)
             let environments = AlertFilter.environments(in: monitor.snapshot.alerts)
             if !environments.isEmpty || filter.environment != nil {
@@ -620,17 +682,25 @@ private struct AlertsPage: View {
 private struct HistoryList: View {
     let events: [HistoryEvent]
     let now: Date
+    var range = 1
 
     var body: some View {
         let days = Dictionary(grouping: events) { Calendar.current.startOfDay(for: $0.at) }.sorted { $0.key > $1.key }
         if events.isEmpty {
-            GlassEmpty(icon: "clock.arrow.circlepath", title: "No history yet", text: "Alerts that fire or resolve in the last 24 hours show up here.")
+            GlassEmpty(icon: "clock.arrow.circlepath", title: "Nothing here",
+                       text: "Alerts that fire or resolve in the last \(range == 1 ? "24 hours" : "\(range) days") show up here.")
                 .padding(.top, 60)
         } else {
             ForEach(days, id: \.key) { day, items in
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(Calendar.current.isDateInToday(day) ? "Today" : day.formatted(.dateTime.weekday(.wide).day().month()))
-                        .font(.system(size: 14, weight: .semibold)).padding(.leading, 4)
+                    HStack(spacing: 8) {
+                        Text(Calendar.current.isDateInToday(day) ? "Today" : Calendar.current.isDateInYesterday(day) ? "Yesterday"
+                             : day.formatted(.dateTime.weekday(.wide).day().month()))
+                            .font(.system(size: 14, weight: .semibold))
+                        Text("\(items.filter { $0.kind == .fired }.count) fired · \(items.filter { $0.kind == .resolved }.count) resolved")
+                            .font(.system(size: 12)).foregroundStyle(Glass.muted)
+                    }
+                    .padding(.leading, 4)
                     VStack(spacing: 0) {
                         ForEach(Array(items.enumerated()), id: \.offset) { index, event in
                             if index > 0 { Rectangle().fill(.white.opacity(0.07)).frame(height: 1).padding(.leading, 54) }
@@ -802,8 +872,31 @@ private struct SourcesPage: View {
     @ObservedObject var monitor: Monitor
     @ObservedObject var navigation: MainNavigation
     let header: HeaderActions
+    /// Sources detected on this Mac. Loaded when the page appears, never while polling.
+    @State private var suggestions: [Suggestion] = []
+    /// The source waiting for "Remove" to be confirmed: removing deletes its Keychain secret too.
+    @State private var removing: Source?
 
     var body: some View {
+        content
+            .task { suggestions = await Suggestions.detect(existing: monitor.config.sources) }
+            .confirmationDialog("Remove \(removing?.displayName ?? "source")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                                titleVisibility: .visible, presenting: removing) { source in
+                Button("Remove", role: .destructive) {
+                    if navigation.sourcePath.last == source.id { navigation.sourcePath = [] }
+                    monitor.update { $0.sources.removeAll { $0.id == source.id } }
+                }
+                Button("Turn Off Instead") { monitor.setEnabled(false, source: source.id) }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text("Its settings, snoozes and stored token or password are deleted. Turning it off keeps everything and just stops checking.")
+            }
+    }
+
+    /// Suggestions minus what was added since they were detected.
+    private var shownSuggestions: [Suggestion] { Suggestions.filter(suggestions, existing: monitor.config.sources) }
+
+    @ViewBuilder private var content: some View {
         if let id = navigation.sourcePath.last, let source = monitor.config.sources.first(where: { $0.id == id }) {
             editor(source)
         } else {
@@ -817,23 +910,66 @@ private struct SourcesPage: View {
             : Format.count(monitor.config.sources.count, "source") + (offline > 0 ? " · \(offline) unreachable" : "")
         return Page(title: "Sources", subtitle: subtitle) {
             HStack(spacing: 8) {
-                Button { navigation.addSource(in: monitor) } label: { Label("Add Source", systemImage: "plus") }
+                Menu {
+                    if !shownSuggestions.isEmpty {
+                        Section("Suggested") {
+                            ForEach(shownSuggestions) { suggestion in
+                                Button(suggestion.label) { navigation.add(suggestion.source, in: monitor) }
+                            }
+                        }
+                        Divider()
+                    }
+                    Menu("Status Page") {
+                        ForEach(Statuspage.presets, id: \.url) { preset in
+                            Button(preset.name) { navigation.add(Source(name: preset.name, kind: .statuspage, url: preset.url), in: monitor) }
+                        }
+                    }
+                    Button("Other Source…") { navigation.addSource(in: monitor) }
+                } label: { Label("Add Source", systemImage: "plus") }
+                    .menuStyle(.button)
                     .buttonStyle(GlassButtonStyle(prominent: true))
+                    .menuIndicator(.hidden)
+                    .fixedSize()
                 header
             }
         } content: {
             if monitor.config.sources.isEmpty {
-                GlassEmpty(icon: "square.3.layers.3d", title: "No sources yet", text: "Add a Prometheus, Grafana Mimir, Grafana Alerting or Alertmanager source.")
-                    .padding(.top, 60)
+                VStack(spacing: 18) {
+                    GlassEmpty(icon: "square.3.layers.3d", title: "No sources yet",
+                               text: shownSuggestions.isEmpty ? "Add Prometheus, Grafana, Alertmanager, probes and more."
+                                   : "Velto found these on your Mac. One click each.")
+                    if !shownSuggestions.isEmpty {
+                        HStack(spacing: 10) {
+                            ForEach(shownSuggestions) { suggestion in
+                                Button(suggestion.label) { navigation.add(suggestion.source, in: monitor) }
+                                    .buttonStyle(GlassButtonStyle(prominent: true))
+                            }
+                        }
+                    }
+                    Button { navigation.addSource(in: monitor) } label: {
+                        Label("Or add Prometheus, Grafana and more", systemImage: "arrow.right")
+                    }
+                    .buttonStyle(GlassButtonStyle())
+                }
+                .padding(.top, 60)
             } else {
                 VStack(spacing: 0) {
+                    let count = monitor.config.sources.count
                     ForEach(Array(monitor.config.sources.enumerated()), id: \.element.id) { index, source in
                         if index > 0 { Rectangle().fill(.white.opacity(0.07)).frame(height: 1).padding(.leading, 50) }
-                        SourceRow(source: source, state: monitor.snapshot.sources.first { $0.id == source.id }) {
+                        SourceRow(source: source, state: monitor.snapshot.sources.first { $0.id == source.id },
+                                  setEnabled: { monitor.setEnabled($0, source: source.id) }) {
                             withAnimation(Glass.easeOut()) { navigation.sourcePath = [source.id] }
                         }
                         .contextMenu {
-                            Button("Remove Source", role: .destructive) { monitor.update { $0.sources.removeAll { $0.id == source.id } } }
+                            Button("Edit") { navigation.sourcePath = [source.id] }
+                            Button(source.enabled ? "Turn Off" : "Turn On") { monitor.setEnabled(!source.enabled, source: source.id) }
+                            Button("Duplicate") { if let copy = monitor.duplicate(source: source.id) { navigation.sourcePath = [copy.id] } }
+                            Divider()
+                            Button("Move Up") { monitor.move(source: source.id, by: -1) }.disabled(index == 0)
+                            Button("Move Down") { monitor.move(source: source.id, by: 1) }.disabled(index == count - 1)
+                            Divider()
+                            Button("Remove…", role: .destructive) { removing = source }
                         }
                     }
                 }
@@ -853,15 +989,21 @@ private struct SourcesPage: View {
                 .keyboardShortcut("[", modifiers: .command)
                 .help("Back to Sources")
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(source.name.isEmpty ? "New Source" : source.name).font(.system(size: 26, weight: .bold)).tracking(-0.4)
-                    Text(source.isComplete ? source.kind.label : source.kind == .probes ? "Needs a probe" : "Needs a URL")
-                        .font(.system(size: 13)).foregroundStyle(Glass.muted)
+                    Text(source.name.isEmpty ? (source.kind.needsURL ? "New Source" : source.displayName) : source.name).font(.system(size: 26, weight: .bold)).tracking(-0.4)
+                    SourceStatusLine(source: source, state: monitor.snapshot.sources.first { $0.id == source.id })
                 }
                 Spacer()
-                Button(role: .destructive) {
-                    navigation.sourcePath = []
-                    monitor.update { $0.sources.removeAll { $0.id == source.id } }
-                } label: { Label("Remove", systemImage: "trash") }
+                Toggle("Enabled", isOn: Binding(get: { source.enabled }, set: { monitor.setEnabled($0, source: source.id) }))
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .font(.system(size: 12.5))
+                    .help("Off keeps the source and its settings but stops checking it")
+                Button { if let copy = monitor.duplicate(source: source.id) { navigation.sourcePath = [copy.id] } } label: {
+                    GlassIconLabel(systemImage: "plus.square.on.square")
+                }
+                .buttonStyle(.plain)
+                .help("Duplicate, e.g. for another tenant or environment")
+                Button(role: .destructive) { removing = source } label: { Label("Remove", systemImage: "trash") }
                     .buttonStyle(GlassButtonStyle(destructive: true))
             }
             .padding(.horizontal, 32)
@@ -879,44 +1021,80 @@ private struct SourcesPage: View {
     }
 }
 
+/// The editor header's second line: the kind and what the last automatic check found, so nobody has to
+/// press Test to know a source works.
+private struct SourceStatusLine: View {
+    let source: Source
+    let state: SourceSnapshot?
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            text(now: context.date).font(.system(size: 13)).lineLimit(2)
+        }
+    }
+
+    private func text(now: Date) -> Text {
+        let kind = Text(source.kind.label + " · ").foregroundColor(Glass.muted)
+        guard source.enabled else { return kind + Text("Off · not checked").foregroundColor(Glass.muted) }
+        guard source.isComplete else { return kind + Text(source.kind.incompleteHint).foregroundColor(Glass.muted) }
+        guard let state, let attempt = state.lastAttempt else { return kind + Text("Checking…").foregroundColor(Glass.muted) }
+        if let reason = state.pausedReason { return kind + Text("Paused · \(reason)").foregroundColor(Glass.muted) }
+        if let error = state.error { return kind + Text(error).foregroundColor(Glass.critical) }
+        let count = state.attention(now: now)
+        return kind + Text("Connected · \(count) firing · checked \(Format.ago(state.lastSuccess ?? attempt, now: now))").foregroundColor(Glass.muted)
+    }
+}
+
 private struct SourceRow: View {
     let source: Source
     let state: SourceSnapshot?
+    let setEnabled: (Bool) -> Void
     let open: () -> Void
     @State private var hovered = false
 
     var body: some View {
-        Button(action: open) {
-            HStack(spacing: 14) {
-                GlowDot(color: Glass.color(for: state), size: 9).frame(width: 22)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(source.name.isEmpty ? "New source" : source.name).font(.system(size: 14, weight: .semibold))
-                    HStack(spacing: 6) {
-                        Text(source.kind == .probes ? "\(source.kind.label) · \(source.probes.count)" : source.kind.label)
-                        if source.kind != .probes, let host = URL(string: source.url)?.host {
-                            Text("·")
-                            Text(host).font(.system(size: 12, design: .monospaced))
+        // The switch sits beside the row's button, not inside it, so it gets its own clicks.
+        HStack(spacing: 14) {
+            Button(action: open) {
+                HStack(spacing: 14) {
+                    GlowDot(color: Glass.color(for: state), size: 9).frame(width: 22)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(source.name.isEmpty ? (source.kind.needsURL ? "New source" : source.displayName) : source.name).font(.system(size: 14, weight: .semibold))
+                        HStack(spacing: 6) {
+                            Text(source.kind == .probes ? "\(source.kind.label) · \(source.probes.count)" : source.kind.label)
+                            if source.kind.needsURL, let host = URL(string: source.url)?.host {
+                                Text("·")
+                                Text(host).font(.system(size: 12, design: .monospaced))
+                            }
                         }
+                        .font(.system(size: 12))
+                        .foregroundStyle(Glass.muted)
                     }
-                    .font(.system(size: 12))
-                    .foregroundStyle(Glass.muted)
+                    Spacer(minLength: 12)
+                    trailing
                 }
-                Spacer(minLength: 12)
-                trailing
-                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Glass.muted.opacity(0.6))
+                .opacity(source.enabled ? 1 : 0.55)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 14)
-            .background(.white.opacity(hovered ? 0.035 : 0))
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            Toggle("", isOn: Binding(get: { source.enabled }, set: setEnabled))
+                .toggleStyle(.switch).controlSize(.mini).labelsHidden()
+                .help(source.enabled ? "Turn off: stop checking, keep settings" : "Turn on")
+            Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Glass.muted.opacity(0.6))
+                .contentShape(Rectangle())
+                .onTapGesture(perform: open)
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 14)
+        .background(.white.opacity(hovered ? 0.035 : 0))
         .onHover { hovered = $0 }
         .animation(Glass.easeOut(0.12), value: hovered)
     }
 
     @ViewBuilder private var trailing: some View {
-        if let reason = state?.pausedReason {
+        if !source.enabled {
+            Chip(text: "Off", color: Glass.muted)
+        } else if let reason = state?.pausedReason {
             Chip(text: "Paused · \(reason)", color: Glass.muted)
         } else if let state, state.lastAttempt != nil {
             if let error = state.error {
@@ -940,7 +1118,7 @@ private struct SettingsPage: View {
     let header: HeaderActions
 
     var body: some View {
-        Page(title: "Settings", subtitle: "Checking, notifications and integrations") { header } content: {
+        Page(title: "Settings", subtitle: "Checking, notifications, snoozes and backup") { header } content: {
             SettingsForm(monitor: monitor, notifier: notifier)
                 .frame(maxWidth: 720, alignment: .leading)
         }

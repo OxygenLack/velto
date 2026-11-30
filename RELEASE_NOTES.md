@@ -1,3 +1,21 @@
+# Velto v0.6.0
+
+## New
+
+- Everything the app does now works from the terminal: `velto snooze`, `unsnooze`, `snoozes`, `silence`, `unsilence`, `pause` and `resume`
+- Manage sources from the CLI: `velto sources` and `velto source add|edit|show|apply|enable|disable|remove|duplicate|move|test|secret`, with options for probes, pinned queries, repositories and This Mac metrics
+- `velto settings` and `velto settings set`, `velto backup export|import`, `velto claude connect|disconnect|status` and `velto open alerts|sources|settings`
+- CLI changes go through the running app (started in the background if needed), so the menu, notifications and terminal always agree; secrets go to the Keychain and never into shell history
+- Claude plan and ChatGPT plan sources: 5-hour and weekly subscription limits as bars, with warning and critical thresholds, read from files on this Mac only
+- Snooze or silence by labels: a custom editor with `=`, `!=`, `=~` and `!~` matchers, durations from 15 minutes to 1 week, and snoozes that last until the alert resolves
+- Each source can have its own check interval, from 15 seconds to 1 hour
+
+## Quality of life
+
+- The menu has keyboard navigation (← back, Esc closes, ⌘N adds a source) and a Notifications row for pausing and snoozing everything
+
+---
+
 # Velto v0.5.0
 
 ## New

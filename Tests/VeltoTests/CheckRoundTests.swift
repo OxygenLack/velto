@@ -73,4 +73,21 @@ import Testing
         _ = CheckRound.apply([prod.id: .checked(.success(SourceResult()))], polled: [prod], started: now, generation: state.eventGeneration, to: &state, now: now)
         #expect(state.snapshot.sources[0].alerts == before.alerts, "an answer from the old URL is dropped")
     }
+
+    @Test("#27: a check in flight while the connection is edited does not become the new endpoint's baseline") func editedMidCheck() {
+        var moved = prod; moved.url = "https://prom-prod.example.com"; moved.auth = .bearer
+        // The edit reset the source's entry while the check against the old endpoint was still running.
+        var state = CheckRound.State(config: Config(sources: [moved]), snapshot: Snapshot(sources: [SourceSnapshot(source: moved)]))
+        let stale = CheckRound.apply([prod.id: .checked(.success(SourceResult(alerts: [critical])))], polled: [prod], started: now,
+                                     generation: state.eventGeneration, to: &state, now: now)
+        #expect(stale.isEmpty, "the old endpoint's answer is dropped")
+        #expect(state.snapshot.sources[0].lastSuccess == nil && state.snapshot.sources[0].alerts.isEmpty, "no baseline from the old endpoint")
+
+        let t = now + 5
+        let alerts = (1...40).map { Alert(id: "p\($0)", name: "Prod\($0)", severity: .critical) }
+        let first = CheckRound.apply([prod.id: .checked(.success(SourceResult(alerts: alerts)))], polled: [moved], started: t,
+                                     generation: state.eventGeneration, to: &state, now: t)
+        #expect(!names(first).contains("new") && !names(first).contains("ended"), "first answer from the new endpoint is the baseline")
+        #expect(state.snapshot.sources[0].alerts.count == 40 && state.snapshot.sources[0].lastSuccess == t)
+    }
 }

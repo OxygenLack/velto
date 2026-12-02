@@ -71,7 +71,7 @@ public struct GitHubActions: RepoHost {
         if runs.count >= pageSize {
             // A busy branch: a workflow whose newest run is older than this page (a nightly, a release) is
             // read on its own, so its failure doesn't age out.
-            let decided = Set(runs.filter { !ignored.contains($0.conclusion ?? "") }.map(\.workflow_id))
+            let decided = Set(runs.filter { decides($0, repo: path) }.map(\.workflow_id))
             let workflows = try Self.activeWorkflows(try await get(base + "/repos/\(path)/actions/workflows?per_page=100"))
             for id in workflows.filter({ !decided.contains($0) }).prefix(workflowLimit) {
                 runs += try Self.runs(try await get(base + "/repos/\(path)/actions/workflows/\(id)/runs?\(filter)&per_page=5"))
@@ -89,7 +89,17 @@ public struct GitHubActions: RepoHost {
     static let pageSize = 100
     /// Workflows read one by one when the page is full, at most.
     static let workflowLimit = 10
-    static let ignored: Set<String> = ["cancelled", "skipped", "neutral"]
+    /// `action_required` and `stale`: a run waiting for approval, or one GitHub gave up on, never decides.
+    static let ignored: Set<String> = ["cancelled", "skipped", "neutral", "action_required", "stale"]
+
+    /// A run of the watched branch itself. `branch=` matches the head branch name, so a pull request from a
+    /// fork's same-named branch is in the list too; `exclude_pull_requests` only empties its PR array.
+    static func decides(_ run: Runs.Run, repo: String) -> Bool {
+        guard !ignored.contains(run.conclusion ?? "") else { return false }
+        if let event = run.event, event == "pull_request" || event == "pull_request_target" { return false }
+        if let head = run.head_repository?.full_name, head.lowercased() != repo.lowercased() { return false }
+        return true
+    }
 
     /// Ids of the workflows that can still run (not disabled).
     static func activeWorkflows(_ data: Data) throws -> [Int] {
@@ -128,6 +138,7 @@ public struct GitHubActions: RepoHost {
         struct Run: Decodable {
             struct Commit: Decodable { let message: String? }
             struct Actor: Decodable { let login: String? }
+            struct Repository: Decodable { let full_name: String? }
             let name: String?
             let workflow_id: Int
             let conclusion: String?
@@ -136,11 +147,14 @@ public struct GitHubActions: RepoHost {
             let html_url: String?
             let head_commit: Commit?
             let actor: Actor?
+            let event: String?
+            let head_repository: Repository?
         }
         let workflow_runs: [Run]
     }
 
-    /// Per workflow, the newest run that wasn't cancelled, skipped or neutral decides.
+    /// Per workflow, the newest run of the branch itself (not a pull request) that wasn't cancelled, skipped,
+    /// neutral, waiting for approval or stale decides.
     public static func alerts(runsJSON: Data, repo: String, branch: String) throws -> [Alert] {
         alerts(runs: try runs(runsJSON), repo: repo, branch: branch)
     }
@@ -156,7 +170,7 @@ public struct GitHubActions: RepoHost {
         }
         var decided = Set<Int>()
         var alerts: [Alert] = []
-        for run in newestFirst where !ignored.contains(run.conclusion ?? "") && !decided.contains(run.workflow_id) {
+        for run in newestFirst where decides(run, repo: repo) && !decided.contains(run.workflow_id) {
             decided.insert(run.workflow_id)
             guard ["failure", "timed_out", "startup_failure"].contains(run.conclusion ?? "") else { continue }
             let summary = [CI.firstLine(run.head_commit?.message), run.actor?.login].compactMap { $0 }.joined(separator: " · ")

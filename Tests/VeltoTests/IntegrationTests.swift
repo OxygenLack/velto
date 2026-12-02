@@ -450,6 +450,18 @@ extension IntegrationTests {
         #expect(!requested.contains { $0.contains("/actions/workflows") }, "a page that isn't full needs no workflow list")
     }
 
+    @Test("A fork's pull request run does not decide the branch (#11)") func ciForkRuns() throws {
+        let runs = Data("""
+        {"workflow_runs":[
+          {"name":"CI","workflow_id":1,"conclusion":"success","event":"pull_request","created_at":"2027-01-15T09:00:00Z","head_repository":{"full_name":"fork/r"}},
+          {"name":"CI","workflow_id":1,"conclusion":"success","event":"push","created_at":"2027-01-15T08:30:00Z","head_repository":{"full_name":"fork/r"}},
+          {"name":"CI","workflow_id":1,"conclusion":"action_required","event":"push","created_at":"2027-01-15T08:20:00Z","head_repository":{"full_name":"o/r"}},
+          {"name":"CI","workflow_id":1,"conclusion":"failure","event":"push","created_at":"2027-01-15T08:00:00Z","head_repository":{"full_name":"O/R"}}]}
+        """.utf8)
+        let alerts = try GitHubActions.alerts(runsJSON: runs, repo: "o/r", branch: "main")
+        #expect(alerts.map(\.name) == ["CI"], "the main failure keeps alerting after fork and approval-pending runs: \(alerts.map(\.name))")
+    }
+
     /// Reaches real hosts on the internet, so it only runs with `VELTO_NET=1 swift test`.
     @Test("Live probes and status page presets", .enabled(if: ProcessInfo.processInfo.environment["VELTO_NET"] != nil))
     func network() async {

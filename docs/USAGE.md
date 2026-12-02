@@ -130,7 +130,7 @@ A command source adds no trust beyond a token command: both run a command from y
 
 ## CI
 
-**GitHub Actions** and **GitLab** sources watch your default branches. For each repository, the newest finished run of each GitHub workflow (or the newest GitLab pipeline) decides: if it failed, that's a critical alert that opens the run, and the next green run resolves it. Cancelled and skipped runs don't count.
+**GitHub Actions** and **GitLab** sources watch your default branches. For each repository, the newest finished run of each GitHub workflow (or the newest GitLab pipeline) decides: if it failed, that's a critical alert that opens the run, and the next green run resolves it. Cancelled and skipped runs don't count, and neither do pull request runs, such as a fork's PR from its own `main`.
 
 Setup takes a click when the CLI is signed in: with `gh` logged in, **Add Source → Suggested** shows **GitHub Actions · signed in as you**. It uses `gh auth token --hostname github.com` as its token command, so Velto never stores the token. The repository checklist opens right away; tick the repos and press **Add**. GitLab appears when `glab` has a gitlab.com token.
 

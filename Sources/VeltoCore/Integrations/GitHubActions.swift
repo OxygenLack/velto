@@ -54,16 +54,25 @@ public struct GitHubActions: RepoHost {
     public func fetch(_ source: Source, credentials: Credentials) async throws -> SourceResult {
         guard let base = source.baseURL else { throw FetchError.invalidURL }
         return try await CI.collect(source) { path, pinned in
-            let branch: String
-            if let pinned { branch = pinned } else {
-                branch = try await DefaultBranchCache.shared.branch(source: source, path: path) {
-                    try Self.defaultBranch(try await Self.get(base + "/repos/\(path)", source, credentials))
-                }
-            }
-            let runs = try await Self.get(base + "/repos/\(path)/actions/runs?branch=\(CIRepo.encode(branch))&status=completed&exclude_pull_requests=true&per_page=50",
-                                          source, credentials)
-            return try Self.alerts(runsJSON: runs, repo: path, branch: branch)
+            try await Self.check(source, base: base, path: path, pinned: pinned) { try await Self.get($0, source, credentials) }
         }
+    }
+
+    /// One repo's alerts. `get` answers a URL with its body or throws, so the checks can stand in for GitHub.
+    static func check(_ source: Source, base: String, path: String, pinned: String?, get: (String) async throws -> Data) async throws -> [Alert] {
+        let branch: String
+        if let pinned { branch = pinned } else {
+            branch = try await DefaultBranchCache.shared.branch(source: source, path: path) {
+                try Self.defaultBranch(try await get(base + "/repos/\(path)"))
+            }
+        }
+        let runs = try await get(base + "/repos/\(path)/actions/runs?branch=\(CIRepo.encode(branch))&status=completed&exclude_pull_requests=true&per_page=50")
+        if let pinned {
+            // The branch route takes the name with its slashes, like the web UI.
+            let name = pinned.split(separator: "/", omittingEmptySubsequences: false).map { CIRepo.encode(String($0)) }.joined(separator: "/")
+            try await CI.verify(branch: pinned, source: source, path: path) { _ = try await get(base + "/repos/\(path)/branches/\(name)") }
+        }
+        return try Self.alerts(runsJSON: runs, repo: path, branch: branch)
     }
 
     public func repositories(_ source: Source, credentials: Credentials) async throws -> [RepoChoice] {

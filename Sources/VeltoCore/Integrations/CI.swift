@@ -130,6 +130,19 @@ enum CI {
         return SourceResult(alerts: alerts.sorted(by: AlertParser.order), checks: checks)
     }
 
+    /// A pinned branch must exist: the run and pipeline lists answer an empty list for a typo too. Looked up
+    /// once per app run, like the default branch; a 404 throws, so the repo shows as an unknown check.
+    static func verify(branch: String, source: Source, path: String, lookup: () async throws -> Void) async throws {
+        do {
+            _ = try await DefaultBranchCache.shared.branch(source: source, path: "\(path)@\(branch)") {
+                try await lookup()
+                return branch
+            }
+        } catch FetchError.http(404) {
+            throw FetchError.unavailable("Branch \(branch) not found")
+        }
+    }
+
     /// The first line of a commit message.
     static func firstLine(_ text: String?) -> String? {
         text?.split(whereSeparator: \.isNewline).first.map { String($0.prefix(120)) }

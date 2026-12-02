@@ -139,7 +139,7 @@ Setup takes a click when the CLI is signed in: with `gh` logged in, **Add Source
 - **Rate limits:** after the first check, Velto makes one request per repository per check. Ten repositories at the default 30 seconds is 1,200 requests an hour, inside GitHub's 5,000.
 - **Self-hosted:** for GitHub Enterprise set the URL to `https://<host>/api/v3`; for self-hosted GitLab use its address.
 
-A repository that can't be read (renamed, no access) shows as an unknown check with the reason; the other repositories keep working.
+A repository that can't be read (renamed, no access, or an `@branch` that doesn't exist) shows as an unknown check with the reason; the other repositories keep working.
 
 ## Alert context
 

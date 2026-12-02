@@ -398,6 +398,31 @@ extension IntegrationTests {
         }
     }
 
+    @Test("A pinned branch that does not exist is an unknown check (#115)") func ciPinnedBranch() async throws {
+        let source = Source(kind: .githubActions, url: "https://api.github.com", repos: ["o/r@typo", "o/r@release"])
+        let result = try await CI.collect(source) { path, pinned in
+            try await GitHubActions.check(source, base: "https://api.github.com", path: path, pinned: pinned) { url in
+                if url.hasSuffix("/branches/typo") { throw FetchError.http(404) }
+                return Data(url.contains("/actions/runs?") ? #"{"workflow_runs":[]}"#.utf8 : "{}".utf8)
+            }
+        }
+        #expect(result.alerts.isEmpty, "no runs, no alerts")
+        try #require(result.checks.count == 1, "only the missing branch is a check: \(result.checks.map(\.message))")
+        #expect(result.checks[0].state == .unknown && result.checks[0].message == "o/r: Branch typo not found", "reason: \(result.checks[0].message ?? "")")
+
+        var lookups = 0
+        for _ in 0..<2 {
+            _ = try await GitHubActions.check(source, base: "https://api.github.com", path: "o/r", pinned: "feature/x") { url in
+                if url.contains("/branches/") {
+                    #expect(url.hasSuffix("/branches/feature/x"), "branch name keeps its slashes: \(url)")
+                    lookups += 1
+                }
+                return Data(#"{"workflow_runs":[]}"#.utf8)
+            }
+        }
+        #expect(lookups == 1, "an existing branch is looked up once")
+    }
+
     /// Reaches real hosts on the internet, so it only runs with `VELTO_NET=1 swift test`.
     @Test("Live probes and status page presets", .enabled(if: ProcessInfo.processInfo.environment["VELTO_NET"] != nil))
     func network() async {

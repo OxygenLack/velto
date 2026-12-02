@@ -52,6 +52,11 @@ public struct GitLab: RepoHost {
                 }
             }
             let pipelines = try await GitHubActions.get(project + "/pipelines?ref=\(CIRepo.encode(branch))&scope=finished&per_page=20", source, credentials)
+            if let pinned {
+                try await CI.verify(branch: pinned, source: source, path: path) {
+                    _ = try await GitHubActions.get(project + "/repository/branches/" + CIRepo.encode(pinned), source, credentials)
+                }
+            }
             return try Self.alerts(pipelinesJSON: pipelines, repo: path, branch: branch)
         }
     }

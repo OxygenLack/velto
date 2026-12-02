@@ -118,7 +118,7 @@ public struct GitHubActions: RepoHost {
             decided.insert(run.workflow_id)
             guard ["failure", "timed_out", "startup_failure"].contains(run.conclusion ?? "") else { continue }
             let summary = [CI.firstLine(run.head_commit?.message), run.actor?.login].compactMap { $0 }.joined(separator: " · ")
-            alerts.append(Alert(id: "gh:\(repo):\(run.workflow_id)", name: run.name ?? "Workflow failed", severity: .critical,
+            alerts.append(Alert(id: "gh:\(repo)@\(branch):\(run.workflow_id)", name: run.name ?? "Workflow failed", severity: .critical,
                                 target: "\(repo)@\(branch)", summary: summary.isEmpty ? nil : summary,
                                 activeAt: run.updated_at.flatMap(AlertParser.parseDate), url: run.html_url))
         }

@@ -33,7 +33,9 @@ public enum SnapshotMerge {
             if case .failure(let error) = result { next.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription }
             return MergeResult(source: next, started: [], ended: [])
         }
-        let fresh = checked.alerts.prefix(alertLimit).map(trimmed)
+        // One id is one alert: a duplicate (e.g. one repo listed twice for the same branch) keeps the first.
+        var seen = Set<String>()
+        let fresh = checked.alerts.filter { seen.insert($0.id).inserted }.prefix(alertLimit).map(trimmed)
         next.checks = checked.checks
         next.count = checked.count
         let hasBaseline = previous.lastSuccess != nil

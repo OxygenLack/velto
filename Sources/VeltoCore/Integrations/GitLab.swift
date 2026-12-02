@@ -89,7 +89,7 @@ public struct GitLab: RepoHost {
         guard let newest = pipelines.sorted(by: { $0.id > $1.id }).first(where: { $0.status != "canceled" && $0.status != "skipped" }),
               newest.status == "failed" else { return [] }
         let summary = ["#\(newest.iid ?? newest.id)", newest.source].compactMap { $0 }.joined(separator: " · ")
-        return [Alert(id: "gl:\(repo)", name: "Pipeline failed", severity: .critical, target: "\(repo)@\(branch)", summary: summary,
+        return [Alert(id: "gl:\(repo)@\(branch)", name: "Pipeline failed", severity: .critical, target: "\(repo)@\(branch)", summary: summary,
                       activeAt: newest.updated_at.flatMap(AlertParser.parseDate), url: newest.web_url)]
     }
 }

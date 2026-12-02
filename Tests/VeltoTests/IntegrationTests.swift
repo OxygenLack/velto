@@ -343,7 +343,7 @@ import Testing
           {"name":"Release","workflow_id":2,"conclusion":"timed_out","created_at":"2027-01-15T05:00:00Z","updated_at":"2027-01-15T05:30:00Z","html_url":"https://github.com/o/r/actions/runs/2"}]}
         """.utf8)
         let gh = try GitHubActions.alerts(runsJSON: runs, repo: "o/r", branch: "main")
-        try #require(gh.map(\.id) == ["gh:o/r:1", "gh:o/r:2"], "newest decisive run per workflow: \(gh.map(\.id))")
+        try #require(gh.map(\.id) == ["gh:o/r@main:1", "gh:o/r@main:2"], "newest decisive run per workflow: \(gh.map(\.id))")
         #expect(gh[0].name == "CI" && gh[0].target == "o/r@main" && gh[0].summary == "Fix login · mfox" && gh[0].url == "https://github.com/o/r/actions/runs/4"
               && gh[0].severity == .critical && gh[0].activeAt != nil, "GitHub alert details")
         #expect(gh[1].url == "https://github.com/o/r/actions/runs/2", "cancelled run skipped for the previous one")
@@ -357,7 +357,7 @@ import Testing
          {"id":28,"iid":10,"status":"success","source":"push"}]
         """.utf8)
         let gl = try GitLab.alerts(pipelinesJSON: pipelines, repo: "g/p", branch: "main")
-        #expect(gl.count == 1 && gl[0].id == "gl:g/p" && gl[0].name == "Pipeline failed" && gl[0].summary == "#11 · schedule"
+        #expect(gl.count == 1 && gl[0].id == "gl:g/p@main" && gl[0].name == "Pipeline failed" && gl[0].summary == "#11 · schedule"
               && gl[0].url == "https://gitlab.com/g/p/-/pipelines/29" && gl[0].target == "g/p@main", "GitLab: canceled skipped, failed fires")
         #expect(try GitLab.alerts(pipelinesJSON: Data("[]".utf8), repo: "g/p", branch: "main").isEmpty, "no pipelines")
 
@@ -396,6 +396,24 @@ extension IntegrationTests {
         } catch {
             #expect(error as? FetchError == .transport("Connection refused"), "same transport error on every repo: \(error)")
         }
+    }
+
+    @Test("One repo watched on two branches keeps two alert ids (#118)") func ciBranchIDs() async throws {
+        let failing = Data(#"{"workflow_runs":[{"name":"CI","workflow_id":1,"conclusion":"failure","created_at":"2027-01-15T07:00:00Z"}]}"#.utf8)
+        let source = Source(kind: .githubActions, url: "https://api.github.com", repos: ["o/r", "o/r@release", "o/x@dev", "o/x@main"])
+        let result = try await CI.collect(source) { path, branch in
+            guard path == "o/r" else { throw FetchError.http(404) }
+            return try GitHubActions.alerts(runsJSON: failing, repo: path, branch: branch ?? "main")
+        }
+        #expect(Set(result.alerts.map(\.id)) == ["gh:o/r@main:1", "gh:o/r@release:1"], "branch in the GitHub id: \(result.alerts.map(\.id))")
+        #expect(result.checks.map(\.id) == ["ci:o/x@dev", "ci:o/x@main"], "branch in the error check id: \(result.checks.map(\.id))")
+        #expect(try GitLab.alerts(pipelinesJSON: Data(#"[{"id":1,"status":"failed"}]"#.utf8), repo: "g/p", branch: "release").map(\.id) == ["gl:g/p@release"], "branch in the GitLab id")
+
+        let main = try #require(result.alerts.first { $0.id == "gh:o/r@main:1" })
+        let previous = SourceSnapshot(source: source, alerts: [main], lastAttempt: now.addingTimeInterval(-60), lastSuccess: now.addingTimeInterval(-60))
+        let merged = SnapshotMerge.merge(previous: previous, result: .success(SourceResult(alerts: result.alerts + [main])), now: now)
+        #expect(merged.source.alerts.map(\.id).sorted() == ["gh:o/r@main:1", "gh:o/r@release:1"], "merge keeps unique ids: \(merged.source.alerts.map(\.id))")
+        #expect(merged.started.map(\.id) == ["gh:o/r@release:1"], "the second branch's failure is new")
     }
 
     /// Reaches real hosts on the internet, so it only runs with `VELTO_NET=1 swift test`.

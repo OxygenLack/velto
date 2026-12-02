@@ -124,7 +124,8 @@ enum CI {
             case .success(let found): alerts += found
             case .failure(let error):
                 let text = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                checks.append(Check(id: "ci:\(repo.path)", name: repo.path, display: "error", state: .unknown, message: "\(repo.path): \(text)"))
+                let entry = repo.branch.map { "\(repo.path)@\($0)" } ?? repo.path
+                checks.append(Check(id: "ci:\(entry)", name: repo.path, display: "error", state: .unknown, message: "\(repo.path): \(text)"))
             }
         }
         return SourceResult(alerts: alerts.sorted(by: AlertParser.order), checks: checks)

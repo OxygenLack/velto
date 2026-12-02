@@ -61,6 +61,8 @@ Choose **Probes** as the source type to check services directly. Use **Add Probe
 
 Ping needs no root: it uses macOS's unprivileged ICMP sockets.
 
+HTTP probes follow redirects, so the status of the final answer counts. To check the first answer instead, for example a `302` to a login page from an SSO proxy, set `"followRedirects": false` on the probe in `config.json`, together with `"expectStatus": [302, 302]` if a redirect means up.
+
 ## This Mac
 
 Choose **This Mac** under **Add Source → Suggested**, or as the source type, to watch the Mac Velto runs on. It needs no URL or credentials.

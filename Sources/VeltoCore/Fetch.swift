@@ -196,9 +196,10 @@ public enum Fetcher {
     }
 
     /// Status of an answer, decided on its headers: the body is never read, so an answer that streams or
-    /// downloads slowly counts as soon as its status line is in. Transport failures throw.
-    public static func status(_ request: URLRequest, for source: Source) async throws -> Int {
-        let session = session(for: source)
+    /// downloads slowly counts as soon as its status line is in. Without `followRedirects` a 3xx is the
+    /// answer. Transport failures throw.
+    public static func status(_ request: URLRequest, for source: Source, followRedirects: Bool = true) async throws -> Int {
+        let session = session(for: source, followRedirects: followRedirects)
         defer { session.invalidateAndCancel() }
         let response: URLResponse
         do {
@@ -211,11 +212,12 @@ public enum Fetcher {
         return http.statusCode
     }
 
-    private static func session(for source: Source) -> URLSession {
+    private static func session(for source: Source, followRedirects: Bool = true) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 10
         configuration.timeoutIntervalForResource = 20
-        let delegate = source.skipTLSVerify ? TrustAllDelegate() : nil
+        let delegate = source.skipTLSVerify || !followRedirects
+            ? SessionDelegate(trustAll: source.skipTLSVerify, followRedirects: followRedirects) : nil
         return URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
     }
 
@@ -247,11 +249,20 @@ public enum Fetcher {
     }
 }
 
-/// Only used when the user ticks "Skip TLS verification" for a self-signed source.
-private final class TrustAllDelegate: NSObject, URLSessionDelegate {
+/// Only used when the user ticks "Skip TLS verification" for a self-signed source, or for a probe that
+/// must not follow redirects.
+private final class SessionDelegate: NSObject, URLSessionTaskDelegate {
+    let trustAll: Bool
+    let followRedirects: Bool
+
+    init(trustAll: Bool, followRedirects: Bool) { self.trustAll = trustAll; self.followRedirects = followRedirects }
+
     func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
-        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+        guard trustAll, challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
               let trust = challenge.protectionSpace.serverTrust else { return (.performDefaultHandling, nil) }
         return (.useCredential, URLCredential(trust: trust))
     }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest) async -> URLRequest? { followRedirects ? request : nil }
 }

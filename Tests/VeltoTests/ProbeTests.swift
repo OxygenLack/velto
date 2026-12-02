@@ -95,4 +95,21 @@ extension ProbeTests {
         #expect(check.state == .ok && check.value == 200 && check.display.hasPrefix("200 · "), "\(check.display) \(check.message ?? "")")
         #expect(Date().timeIntervalSince(start) < 5, "does not wait for the body")
     }
+
+    @Test("HTTP probe can stop at a redirect (#34)") func httpProbeRedirects() async throws {
+        let target = bannerListener("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+        defer { close(target.fd) }
+        let redirect = bannerListener("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:\(target.port)/\r\nContent-Length: 0\r\n\r\n")
+        defer { close(redirect.fd) }
+        let url = "http://127.0.0.1:\(redirect.port)/app"
+        let followed = await ProbeRunner.run(Probe(type: .http, target: url), skipTLSVerify: false)
+        #expect(followed.state == .ok && followed.value == 200, "follows by default: \(followed.display)")
+        let first = await ProbeRunner.run(Probe(type: .http, target: url, expectStatus: 302...302, followRedirects: false), skipTLSVerify: false)
+        #expect(first.state == .ok && first.value == 302, "first answer counts: \(first.display)")
+        let login = await ProbeRunner.run(Probe(type: .http, target: url, expectStatus: 200...299, followRedirects: false), skipTLSVerify: false)
+        #expect(login.state == .crit && login.value == 302, "a redirect is not up: \(login.display)")
+        #expect(try Store.decoder.decode(Probe.self, from: Data(#"{"target":"x"}"#.utf8)).followRedirects, "older probes keep following")
+        let off = Probe(type: .http, target: url, followRedirects: false)
+        #expect(try Store.decoder.decode(Probe.self, from: Store.encoder.encode(off)).followRedirects == false, "round-trips")
+    }
 }

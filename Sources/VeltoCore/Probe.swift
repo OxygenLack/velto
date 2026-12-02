@@ -37,14 +37,17 @@ public struct Probe: Codable, Identifiable, Hashable, Sendable {
     public var target: String
     /// HTTP only: the statuses that count as up. Default 200...399.
     public var expectStatus: ClosedRange<Int>?
+    /// HTTP only: follow redirects and judge the final answer (the default). Off, the first answer's
+    /// status counts, so a 302 to a login page can be told apart.
+    public var followRedirects: Bool
     /// TLS only: days left that turn the check warn and crit.
     public var warnDays: Int
     public var critDays: Int
 
     public init(id: UUID = UUID(), name: String = "", type: Kind = .http, target: String = "", expectStatus: ClosedRange<Int>? = nil,
-                warnDays: Int = 14, critDays: Int = 7) {
+                warnDays: Int = 14, critDays: Int = 7, followRedirects: Bool = true) {
         self.id = id; self.name = name; self.type = type; self.target = target; self.expectStatus = expectStatus
-        self.warnDays = warnDays; self.critDays = critDays
+        self.warnDays = warnDays; self.critDays = critDays; self.followRedirects = followRedirects
     }
 
     public init(from decoder: Decoder) throws {
@@ -55,6 +58,7 @@ public struct Probe: Codable, Identifiable, Hashable, Sendable {
         type = try c.decodeIfPresent(Kind.self, forKey: .type) ?? d.type
         target = try c.decodeIfPresent(String.self, forKey: .target) ?? d.target
         expectStatus = try c.decodeIfPresent(ClosedRange<Int>.self, forKey: .expectStatus)
+        followRedirects = try c.decodeIfPresent(Bool.self, forKey: .followRedirects) ?? d.followRedirects
         warnDays = try c.decodeIfPresent(Int.self, forKey: .warnDays) ?? d.warnDays
         critDays = try c.decodeIfPresent(Int.self, forKey: .critDays) ?? d.critDays
     }
@@ -174,7 +178,7 @@ public enum ProbeRunner {
         let source = Source(kind: .probes, skipTLSVerify: skipTLSVerify)
         let start = Date()
         do {
-            let status = try await Fetcher.status(request, for: source)
+            let status = try await Fetcher.status(request, for: source, followRedirects: probe.followRedirects)
             let ms = Int(Date().timeIntervalSince(start) * 1000)
             return probe.check(probe.statusIsUp(status) ? .ok : .crit, "\(status) · \(ms) ms", value: Double(status))
         } catch {

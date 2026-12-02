@@ -50,5 +50,12 @@ extension VeltoHome {
             #expect(History.flapCount(sourceID: prod.id, alertID: "same", events: events, now: now) == 2, "only this source's fires")
             #expect(History.flapCount(sourceID: lab.id, alertID: "same", events: events, now: now) == 2, "the other source counts its own")
         }
+
+        @Test("#104: a source turned off or removed closes its alerts in history") func closingDroppedSources() {
+            let events = History.closing([ok(prod, [critical, warning]), ok(lab, [critical])], keeping: [lab.id], at: now)
+            #expect(events.map(\.alertID) == [critical.id, warning.id], "only the dropped source's alerts")
+            #expect(events.allSatisfy { $0.kind == .resolved && $0.sourceID == prod.id && $0.at == now })
+            #expect(History.closing([ok(prod, [critical])], keeping: [prod.id], at: now).isEmpty, "an active source keeps its open events")
+        }
     }
 }

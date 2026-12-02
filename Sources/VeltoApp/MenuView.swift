@@ -235,7 +235,7 @@ private struct SourcePage: View {
         let config = monitor.config.sources.first { $0.id == id }
         let link = config.flatMap { URL(string: $0.linkURL) }.flatMap { $0.scheme == nil ? nil : $0 }
         VStack(alignment: .leading, spacing: 0) {
-            BackHeader(title: source?.name ?? "Source",
+            BackHeader(title: source?.name ?? config?.displayName ?? "Source",
                        subtitle: [(config?.kind.label).flatMap { $0 == source?.name ? nil : $0 }, source?.lastSuccess.map { "checked \(Format.ago($0, now: now))" }].compactMap { $0 }.joined(separator: " · "),
                        back: { router.go(.root) }, edit: edit)
             if let source {
@@ -282,6 +282,9 @@ private struct SourcePage: View {
                         }
                     }
                 }
+            } else {
+                // A notification of a source that was turned off or removed since.
+                EmptyNote(text: config == nil ? "This source was removed" : config?.enabled == false ? "This source is turned off" : "This source is not set up yet")
             }
         }
     }

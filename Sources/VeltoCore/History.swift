@@ -66,6 +66,12 @@ public enum History {
         try Store.writeData(data, to: Store.historyURL)
     }
 
+    /// Resolve events for the alerts of snapshot entries whose source is no longer active (turned off,
+    /// removed, or not complete): nothing checks them again, so their last event must not stay "fired".
+    public static func closing(_ entries: [SourceSnapshot], keeping active: Set<UUID>, at now: Date) -> [HistoryEvent] {
+        entries.filter { !active.contains($0.id) }.flatMap { source in source.alerts.map { HistoryEvent(.resolved, $0, in: source, at: now) } }
+    }
+
     /// How often this alert of this source started firing in the last hour. Alert ids are only unique
     /// within a source: two Prometheus servers can both fire `HighMemoryUsage` for the same labels.
     public static func flapCount(sourceID: UUID, alertID: String, events: [HistoryEvent], now: Date) -> Int {

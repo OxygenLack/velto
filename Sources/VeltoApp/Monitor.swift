@@ -376,6 +376,12 @@ final class Monitor: ObservableObject {
         let active = config.sources.filter(\.isActive)
         let ids = Set(active.map(\.id))
         eventBaselines = eventBaselines.filter { ids.contains($0.key) }
+        // An entry about to be dropped is never checked again: close its alerts in history and take
+        // their notifications out of Notification Center.
+        let closing = History.closing(snapshot.sources, keeping: ids, at: Date())
+        if !closing.isEmpty { persist("history.jsonl") { try History.append(closing) } }
+        let dropped = snapshot.sources.filter { !ids.contains($0.id) }.flatMap { source in source.alerts.map { (source: source, alert: $0) } }
+        if !dropped.isEmpty { onEndedAlerts?(dropped) }
         snapshot.sources = active.map { source in
             guard var existing = snapshot.sources.first(where: { $0.id == source.id }) else { return SourceSnapshot(source: source) }
             existing.name = source.displayName

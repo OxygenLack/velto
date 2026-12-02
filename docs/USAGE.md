@@ -349,12 +349,15 @@ The segment is empty when everything is healthy, so it disappears.
 
 ### xbar or SwiftBar
 
-Save as `velto.1m.sh` in your plugin folder and make it executable:
+Save as `velto.1m.sh` in your plugin folder and make it executable. xbar and SwiftBar run plugins without your shell's `PATH`, so the script adds both Homebrew prefixes (Apple silicon and Intel):
 
 ```bash
 #!/bin/bash
-exec /opt/homebrew/bin/velto status --format xbar
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+exec "$(command -v velto)" status --format xbar
 ```
+
+For SwiftBar, use `--format swiftbar` instead: the same menu with an SF Symbol next to the count. xbar rejects the symbol parameter, so `--format xbar` shows text only (`✓` when everything is healthy).
 
 ### Waybar
 

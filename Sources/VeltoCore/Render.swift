@@ -185,18 +185,35 @@ public enum Render {
         return String(decoding: data, as: UTF8.self)
     }
 
-    /// xbar / SwiftBar plugin output. Each alert row opens its link when it has one.
+    /// xbar plugin output: only parameters xbar knows, since it rejects the whole output on an unknown one.
+    /// The title is text; where the compact status is empty it shows a check mark (healthy) or the name. Each alert row
+    /// opens its link when it has one.
     public static func xbar(_ snapshot: Snapshot?, cli: String, now: Date = Date()) -> String {
+        bar(snapshot, cli: cli, sfSymbols: false, now: now)
+    }
+
+    /// SwiftBar plugin output: as `xbar`, with an SF Symbol (`sfimage`, SwiftBar only) next to the count.
+    public static func swiftbar(_ snapshot: Snapshot?, cli: String, now: Date = Date()) -> String {
+        bar(snapshot, cli: cli, sfSymbols: true, now: now)
+    }
+
+    private static func bar(_ snapshot: Snapshot?, cli: String, sfSymbols: Bool, now: Date) -> String {
         let status = Status(snapshot: snapshot, now: now)
         let snapshot = snapshot.map(safe)
-        let symbol: String = switch status.health {
-        case .paused: "pause.circle"
-        case .healthy: "checkmark.circle"
-        case .unverified: "questionmark.circle"
-        case .firing, .partial: "flame"
-        default: "exclamationmark.circle"
+        let title: String
+        if sfSymbols {
+            let symbol: String = switch status.health {
+            case .paused: "pause.circle"
+            case .healthy: "checkmark.circle"
+            case .unverified: "questionmark.circle"
+            case .firing, .partial: "flame"
+            default: "exclamationmark.circle"
+            }
+            title = "\(status.compact) | sfimage=\(symbol)"
+        } else {
+            title = status.compact.isEmpty ? (status.health == .healthy ? "✓" : "Velto") : status.compact
         }
-        var lines = ["\(status.compact) | sfimage=\(symbol)", "---", "\(status.headline) | size=14", "\(status.detail(now: now)) | color=gray size=11"]
+        var lines = [title, "---", "\(status.headline) | size=14", "\(status.detail(now: now)) | color=gray size=11"]
         for source in snapshot?.sources ?? [] {
             lines.append("---")
             if let reason = source.pausedReason {
@@ -233,7 +250,8 @@ public enum Render {
                 lines.append("\(clean(check.name))  \(clean(check.display)) | color=\(source.isPaused ? "gray" : color) trim=false")
             }
         }
-        lines += ["---", "Refresh now | bash=\(cli) param1=refresh terminal=false refresh=true"]
+        // Quoted: the app may sit in a folder with a space in its name.
+        lines += ["---", "Refresh now | bash=\"\(cli)\" param1=refresh terminal=false refresh=true"]
         return lines.joined(separator: "\n")
     }
 

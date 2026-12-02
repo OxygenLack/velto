@@ -113,7 +113,11 @@ import Testing
         #expect(waybar?["class"] == "partial" && waybar?["text"] == "2!", "waybar json")
 
         let xbar = Render.xbar(snapshot([ok(prod, [Alert(id: "x", name: "A|B", severity: .info, url: "https://x")])]), cli: "/bin/velto", now: now)
-        #expect(xbar.hasPrefix("1 | sfimage=flame\n---\n1 firing"), "xbar title")
+        #expect(xbar.hasPrefix("1\n---\n1 firing") && !xbar.contains("sfimage"), "xbar title without SwiftBar-only parameters")
+        #expect(Render.xbar(snapshot([ok(prod)]), cli: "/bin/velto", now: now).hasPrefix("✓\n---\n"), "xbar healthy title is not empty")
+        let swiftbar = Render.swiftbar(snapshot([ok(prod, [critical])]), cli: "/bin/velto", now: now)
+        #expect(swiftbar.hasPrefix("1 | sfimage=flame\n---\n1 firing"), "swiftbar keeps the symbol")
+        #expect(Render.xbar(snapshot([ok(prod)]), cli: "/A B/velto", now: now).contains(#"Refresh now | bash="/A B/velto" param1=refresh"#), "cli path quoted")
         #expect(xbar.contains("● A¦B") && xbar.contains("href=https://x"), "xbar escapes pipes and links rows")
 
         let json = try JSONSerialization.jsonObject(with: Data(Render.json(snap, now: now).utf8)) as? [String: Any]

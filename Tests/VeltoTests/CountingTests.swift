@@ -49,7 +49,7 @@ import Testing
         #expect(Render.starship(snap, now: now) == "2")
         let waybar = try JSONSerialization.jsonObject(with: Data(Render.waybar(snap, now: now).utf8)) as? [String: String]
         #expect(waybar?["text"] == "2" && waybar?["class"] == "firing")
-        #expect(Render.xbar(snap, cli: "/bin/velto", now: now).hasPrefix("2 | "))
+        #expect(Render.xbar(snap, cli: "/bin/velto", now: now).hasPrefix("2\n"))
         let json = try JSONSerialization.jsonObject(with: Data(Render.json(snap, now: now).utf8)) as? [String: Any]
         #expect(json?["firing"] as? Int == 2)
     }

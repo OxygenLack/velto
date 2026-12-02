@@ -16,7 +16,7 @@ let usage = """
 velto \(version) · Prometheus, Grafana Mimir and Alertmanager alerts at a glance
 
 Read:
-  velto status [--format default|plain|json|starship|waybar|xbar]
+  velto status [--format default|plain|json|starship|waybar|xbar|swiftbar]
   velto alerts [--source NAME] [--severity critical|warning|info] [--env NAME] [--group] [--format csv|json]
   velto checks [--source NAME] [--json]
   velto history [--since 24h|7d] [--source NAME] [--format csv|json]
@@ -119,6 +119,7 @@ case "status":
     case "starship": print(Render.starship(snapshot))
     case "waybar": print(Render.waybar(snapshot))
     case "xbar": print(Render.xbar(snapshot, cli: executablePath()))
+    case "swiftbar": print(Render.swiftbar(snapshot, cli: executablePath()))
     default: fail("unknown format \"\(format)\"")
     }
 
@@ -222,7 +223,7 @@ default:
 
 func appIsRunning() -> Bool { !NSRunningApplication.runningApplications(withBundleIdentifier: Store.bundleID).isEmpty }
 
-/// Absolute path for xbar, which runs plugins without the user's PATH.
+/// Absolute path for xbar and SwiftBar, which run plugins without the user's PATH.
 func executablePath() -> String { (Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])).resolvingSymlinksInPath().path }
 
 func doctor() {

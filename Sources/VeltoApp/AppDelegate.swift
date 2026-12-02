@@ -192,7 +192,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         header.isEnabled = false
         menu.addItem(.separator())
         menu.addItem(withTitle: "Check Now", action: #selector(checkNow), keyEquivalent: "r").target = self
-        if status.firing > 0 {
+        if Snooze.snoozable(monitor.snapshot) > 0 {
             menu.addItem(withTitle: "Snooze All Firing for 1 Hour", action: #selector(snoozeAllFiring), keyEquivalent: "").target = self
         }
         menu.addItem(pauseMenuItem())

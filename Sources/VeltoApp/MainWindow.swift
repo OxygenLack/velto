@@ -236,7 +236,7 @@ private struct HeaderActions: View {
                         }
                     }
                 }
-                if Status(snapshot: monitor.snapshot).firing > 0 {
+                if Snooze.snoozable(monitor.snapshot) > 0 {
                     Menu("Snooze All Firing") {
                         ForEach(Snooze.presets(), id: \.label) { preset in Button(preset.label) { monitor.snoozeAll(until: preset.until) } }
                     }
@@ -566,7 +566,7 @@ private struct AlertsPage: View {
                             search(prompt: "Search history")
                         }
                         Spacer()
-                        if !showHistory, status.firing > 0 {
+                        if !showHistory, Snooze.snoozable(monitor.snapshot, now: context.date) > 0 {
                             Menu {
                                 ForEach(Snooze.presets(now: context.date), id: \.label) { preset in
                                     Button(preset.label) { monitor.snoozeAll(until: preset.until) }
@@ -576,7 +576,7 @@ private struct AlertsPage: View {
                                 .buttonStyle(GlassButtonStyle())
                                 .menuIndicator(.hidden)
                                 .fixedSize()
-                                .help("Snooze every firing alert. Counts update; nothing is sent upstream.")
+                                .help("Snooze every firing alert. Counts update; nothing is sent upstream. Breached checks can't be snoozed.")
                         }
                         if !showHistory, status.snoozed > 0 {
                             Button { monitor.removeMutes() } label: { Label("Unsnooze All (\(status.snoozed))", systemImage: "bell") }

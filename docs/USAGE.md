@@ -173,7 +173,7 @@ Quiet hours (Settings) pause notifications during a time window, optionally lett
 
 **Snooze or silence by labels:** right-click an alert → **Snooze by Labels…** (or **Custom…** at the end of any Snooze or Silence Upstream menu). The editor starts with the alert's labels, so it matches exactly that alert. Uncheck labels to widen it, add conditions, or change the operator: `=`, `!=`, `=~` and `!~` (regex matches the whole value, as in Alertmanager; a missing label counts as empty). "Matches now" lists the firing alerts it would catch. Durations go from 15 minutes to 1 week, or a custom date and time. A local snooze can also last **Until Resolved**: it ends once no alert of that source matches it any more. For Alertmanager and Grafana sources, switch to **Silence in Alertmanager** to create the silence upstream with the same matchers and your own comment.
 
-**Snooze everything at once:** the bell in the menu, the Alerts page's **Snooze All** and right-clicking a source in the menu snooze every firing alert for the same three durations. Settings → **Snoozed** lists active snoozes with Unsnooze buttons.
+**Snooze everything at once:** the bell in the menu, the Alerts page's **Snooze All** and right-clicking a source in the menu snooze every firing alert for the same three durations. Breached checks can't be snoozed: they keep counting, and Snooze All is only offered while an alert can be snoozed. Settings → **Snoozed** lists active snoozes with Unsnooze buttons.
 
 ## Notifications
 

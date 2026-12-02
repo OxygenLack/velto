@@ -68,9 +68,10 @@ final class RemoteControl {
             monitor.snooze(matchers: matchers, in: sourceID, until: until, untilResolved: untilResolved)
             return "Snoozed \(matchers.text) " + (untilResolved ? "until resolved" : "until \(Format.until(until))")
         case let .snoozeAll(sourceID, until):
-            let firing = monitor.snapshot.sources.filter { sourceID == nil || $0.id == sourceID }.flatMap { $0.firing() }.count
+            let firing = Snooze.snoozable(monitor.snapshot, in: sourceID)
+            let breaches = monitor.snapshot.sources.filter { sourceID == nil || $0.id == sourceID }.flatMap(\.breaches).count
             monitor.snoozeAll(in: sourceID, until: until)
-            return firing == 0 ? "Nothing is firing" : "Snoozed \(Format.count(firing, "alert")) until \(Format.until(until))"
+            return Snooze.allReply(alerts: firing, breaches: breaches, until: until)
         case .unsnooze(let ids):
             let before = monitor.config.mutes.count
             monitor.removeMutes(ids.map(Set.init))

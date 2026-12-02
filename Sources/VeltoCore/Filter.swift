@@ -79,4 +79,18 @@ public enum Snooze {
                 .map(\.until).max()
         }
     }
+
+    /// What "Snooze All" acts on, in one source or everywhere: firing alerts not snoozed yet. Breached
+    /// checks count as firing but can't be snoozed, so they never offer the action on their own.
+    public static func snoozable(_ snapshot: Snapshot, in sourceID: UUID? = nil, now: Date = Date()) -> Int {
+        snapshot.sources.filter { sourceID == nil || $0.id == sourceID }.flatMap { $0.firing(now: now) }.count
+    }
+
+    /// The reply to "Snooze All": what was snoozed, and the breached checks that stay.
+    public static func allReply(alerts: Int, breaches: Int, until: Date, now: Date = Date()) -> String {
+        let checks = breaches == 1 ? "1 check is in breach and cannot be snoozed" : "\(breaches) checks are in breach and cannot be snoozed"
+        guard alerts > 0 else { return breaches > 0 ? checks : "Nothing is firing" }
+        let snoozed = "Snoozed \(Format.count(alerts, "alert")) until \(Format.until(until, now: now))"
+        return breaches > 0 ? snoozed + " · " + checks : snoozed
+    }
 }

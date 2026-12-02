@@ -143,7 +143,7 @@ struct MenuView: View {
                     .contextMenu {
                         Button("Edit Source…") { actions.edit(source.id) }
                         if let link { Button("Open Dashboard") { actions.open(link) } }
-                        if SourceState(snapshot: source, now: now).firing > 0 {
+                        if !source.firing(now: now).isEmpty {
                             Menu("Snooze All in \(source.name)") {
                                 ForEach(Snooze.presets(now: now), id: \.label) { preset in
                                     Button(preset.label) { monitor.snoozeAll(in: source.id, until: preset.until) }
@@ -885,7 +885,7 @@ private struct NotificationsRow: View {
                 menu.addItem(ActionItem(preset.label) { monitor.pauseNotifications(until: preset.until) })
             }
         }
-        if Status(snapshot: monitor.snapshot).firing > 0 {
+        if Snooze.snoozable(monitor.snapshot) > 0 {
             menu.addItem(.separator())
             let snooze = NSMenuItem(title: "Snooze All Firing", action: nil, keyEquivalent: "")
             snooze.submenu = NSMenu()

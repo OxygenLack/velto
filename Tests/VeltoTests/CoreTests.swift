@@ -277,6 +277,18 @@ extension CoreTests {
         #expect(empty.switchingKind(from: .prometheus).url == "https://api.pagerduty.com", "empty URL gets the new default")
     }
 
+    @Test("#99: Snooze All is gated on alerts it can snooze") func snoozeAllGating() {
+        let probe = ok(prod).with(checks: [Check(id: "p", name: "db:5432", display: "refused", state: .crit)])
+        let onlyBreach = snapshot([probe])
+        #expect(Status(snapshot: onlyBreach, now: now).firing == 1, "a breach counts as firing")
+        #expect(Snooze.snoozable(onlyBreach, now: now) == 0, "but there is nothing to snooze")
+        #expect(Snooze.allReply(alerts: 0, breaches: 1, until: now.addingTimeInterval(3600), now: now) == "1 check is in breach and cannot be snoozed")
+        let mixed = snapshot([ok(prod, [critical]).with(checks: probe.checks), ok(lab, [warning])])
+        #expect(Snooze.snoozable(mixed, now: now) == 2 && Snooze.snoozable(mixed, in: lab.id, now: now) == 1)
+        #expect(Snooze.allReply(alerts: 0, breaches: 0, until: now, now: now) == "Nothing is firing")
+        #expect(Snooze.allReply(alerts: 2, breaches: 2, until: now.addingTimeInterval(3600), now: now).hasSuffix("· 2 checks are in breach and cannot be snoozed"))
+    }
+
     @Test("#22: one source state for every surface") func sourceState() {
         let unchecked = SourceSnapshot(source: prod)
         #expect(SourceState(source: prod, snapshot: unchecked, now: now) == .unchecked, "never checked")

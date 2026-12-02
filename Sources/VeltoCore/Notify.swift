@@ -32,6 +32,28 @@ public enum NotifySound: String, Codable, CaseIterable, Sendable {
         case .critical: severity == .critical
         }
     }
+
+    public func plays(for notice: Notice) -> Bool { plays(for: notice.severity) }
+}
+
+/// Notifications that aren't about one firing alert, and the severity their sound follows.
+public enum Notice: Sendable {
+    /// "N critical alerts still firing".
+    case reminders
+    /// "is unreachable".
+    case unreachable
+    /// "Resolved: …" and "N alerts resolved".
+    case resolved
+    /// "is back".
+    case recovered
+
+    public var severity: Severity {
+        switch self {
+        case .reminders: .critical
+        case .unreachable: .warning
+        case .resolved, .recovered: .info
+        }
+    }
 }
 
 extension Config {

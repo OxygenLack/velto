@@ -93,6 +93,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         if due.count > 3 {
             let content = batch(title: "\(due.count) critical alerts still firing", due)
             content.categoryIdentifier = Self.batchCategory
+            if config().sound.plays(for: .reminders) { content.sound = .default }
             add(content, id: "reminder-batch-\(UUID().uuidString)", in: center)
             return
         }
@@ -108,7 +109,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     func postResolved(_ ended: [(source: SourceSnapshot, alert: Alert)]) {
         guard Self.isEnabled, let center, !ended.isEmpty else { return }
         if ended.count > 3 {
-            add(batch(title: "\(ended.count) alerts resolved", ended), id: "resolved-batch-\(UUID().uuidString)", in: center)
+            let content = batch(title: "\(ended.count) alerts resolved", ended)
+            if config().sound.plays(for: .resolved) { content.sound = .default }
+            add(content, id: "resolved-batch-\(UUID().uuidString)", in: center)
             return
         }
         for (source, alert) in ended {
@@ -119,6 +122,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             content.body = lasted.map { "Stopped firing after \(Format.duration(Date().timeIntervalSince($0)))" } ?? "Stopped firing"
             content.threadIdentifier = source.id.uuidString
             content.userInfo = ["source": source.id.uuidString]
+            if config().sound.plays(for: .resolved) { content.sound = .default }
             add(content, id: "resolved-\(source.id.uuidString)-\(alert.id)", in: center)
         }
     }
@@ -137,7 +141,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             content.body = (source.error ?? "The last checks failed") + ". Showing cached alerts."
             content.threadIdentifier = source.id.uuidString
             content.userInfo = ["source": source.id.uuidString]
-            if config().sound != .never { content.sound = .default }
+            if config().sound.plays(for: .unreachable) { content.sound = .default }
             add(content, id: "outage-\(source.id.uuidString)", in: center)
         }
         for source in up {
@@ -147,6 +151,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             content.body = source.attention() == 0 ? "Reachable again · all clear" : "Reachable again · \(source.attention()) firing"
             content.threadIdentifier = source.id.uuidString
             content.userInfo = ["source": source.id.uuidString]
+            if config().sound.plays(for: .recovered) { content.sound = .default }
             add(content, id: "recovered-\(source.id.uuidString)", in: center)
         }
     }

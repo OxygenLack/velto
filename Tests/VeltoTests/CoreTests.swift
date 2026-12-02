@@ -130,6 +130,22 @@ import Testing
         #expect(Format.resets(thursday, now: now, calendar: calendar) == "resets Thu 09:00")
     }
 
+    @Test("A first check without start times marks nothing new (#69)") func firstCheckNotNew() {
+        let kuma = Alert(id: "k", name: "Monitor down", severity: .critical)
+        let first = SnapshotMerge.merge(previous: SourceSnapshot(source: prod), result: .success([kuma]), now: now)
+        #expect(!first.source.alerts[0].isNew(now: now))
+        let second = SnapshotMerge.merge(previous: first.source, result: .success([kuma]), now: now.addingTimeInterval(30))
+        #expect(!second.source.alerts[0].isNew(now: now.addingTimeInterval(30)), "still not new on the next check")
+    }
+
+    @Test("Every notice follows the Sound setting (#69)") func noticeSounds() {
+        #expect(NotifySound.critical.plays(for: .reminders), "a reminder summary is about critical alerts")
+        #expect(!NotifySound.critical.plays(for: .unreachable) && !NotifySound.critical.plays(for: .resolved)
+              && !NotifySound.critical.plays(for: .recovered))
+        #expect([Notice.reminders, .unreachable, .resolved, .recovered].allSatisfy { NotifySound.all.plays(for: $0) })
+        #expect([Notice.reminders, .unreachable, .resolved, .recovered].allSatisfy { !NotifySound.never.plays(for: $0) })
+    }
+
     @Test("Per-source check intervals") func intervals() throws {
         let fast = Source(name: "a", kind: .thisMac)
         let slow = Source(name: "b", kind: .thisMac, refreshSeconds: 900)

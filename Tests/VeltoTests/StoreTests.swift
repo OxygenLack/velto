@@ -217,7 +217,7 @@ extension VeltoHome {
             let first = SnapshotMerge.merge(previous: SourceSnapshot(source: prod), result: .success([a, b]), now: now)
             #expect(first.started.isEmpty && first.ended.isEmpty, "no baseline, no events")
             #expect(first.source.alerts[0].firstSeen == a.activeAt && !first.source.alerts[0].isNew(now: now), "first check uses activeAt")
-            #expect(first.source.alerts[1].firstSeen == now && first.source.alerts[1].isNew(now: now), "first check without activeAt is now")
+            #expect(first.source.alerts[1].firstSeen == nil && !first.source.alerts[1].isNew(now: now), "first check without activeAt is not new (#69)")
 
             let later = now.addingTimeInterval(60)
             let c = Alert(id: "c", name: "C", severity: .info)

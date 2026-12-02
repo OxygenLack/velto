@@ -42,13 +42,15 @@ public enum SnapshotMerge {
         next.alerts = fresh.map { alert in
             var alert = alert
             if let before = known[alert.id] {
-                alert.firstSeen = before.firstSeen ?? previous.lastSuccess ?? now
+                // Nil stays nil: an alert from a first check without a start time was never new.
+                alert.firstSeen = before.firstSeen
             } else if hasBaseline {
                 alert.firstSeen = now
                 started.append(alert)
             } else {
                 // First check ever: an alert that has fired for hours is not "new" just because Velto is.
-                alert.firstSeen = alert.activeAt ?? now
+                // Without a start time from the server it is left unknown rather than set to now.
+                alert.firstSeen = alert.activeAt
             }
             return alert
         }

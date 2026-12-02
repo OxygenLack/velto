@@ -157,7 +157,7 @@ When an alert carries them, Velto shows the links people need during an incident
 
 ## What changed
 
-An alert Velto first saw in the last 10 minutes is marked **New**, in the menu, the window and `velto alerts`. The first check after installing doesn't mark everything new: alerts that were already firing keep their start time. Alerts that stopped firing in the last hour are listed under **Resolved** on the source's page. Settings has an option to get a notification when alerts resolve (off by default).
+An alert Velto first saw in the last 10 minutes is marked **New**, in the menu, the window and `velto alerts`. The first check after installing, or after a source is switched back on, doesn't mark everything new: alerts that were already firing keep their start time, and alerts whose server reports none aren't marked new either. Alerts that stopped firing in the last hour are listed under **Resolved** on the source's page. Settings has an option to get a notification when alerts resolve (off by default).
 
 ## Filters and grouping
 
@@ -167,7 +167,7 @@ The menu and the window filter by severity and environment; the menu remembers i
 
 ## Snooze and quiet hours
 
-Right-click an alert to snooze it, or every alert with its name in that source, for 1 hour, 4 hours or until 09:00 tomorrow. Notifications have the same buttons. A snoozed alert stays in the list, dimmed, with `snoozed until 14:00`; it doesn't count toward the badge, and the status says how many are snoozed (`All clear · 1 snoozed`). Snoozes are local to Velto: nothing is silenced on your servers.
+Right-click an alert to snooze it, or every alert with its name in that source, for 1 hour, 4 hours or until 09:00 tomorrow. Notifications have the same buttons. A snoozed alert stays in the list, dimmed, with `snoozed until 14:00`; it doesn't count toward the badge, and the menu header and the status detail say how many are snoozed (`All sources healthy · 1 snoozed`). Snoozes are local to Velto: nothing is silenced on your servers.
 
 Quiet hours (Settings) pause notifications during a time window, optionally letting critical alerts through. Counts and status lines are unaffected.
 
@@ -181,7 +181,7 @@ Velto notifies when an alert starts firing. Settings → Notifications tunes wha
 
 - **Only for:** all alerts, warning and critical, or critical only. Alerts without a severity always notify.
 - **Per source:** each source's editor has **Notify for**: all alerts, critical only, or off.
-- **Sound:** for critical alerts (default), every notification, or never.
+- **Sound:** for critical alerts (default), every notification, or never. Critical alerts covers critical alerts and their reminders; resolved, unreachable and back-online notices play a sound only with every notification.
 - **Reminders:** re-notify every 30 minutes, hour or 4 hours while a critical alert keeps firing. Reminder timing survives a restart; a reminder that came due while Velto was closed arrives on the first check.
 - **Resolved:** optional "Resolved" notices say how long the alert fired. A resolved alert's firing notification is removed from Notification Center either way.
 - **Unreachable sources:** optional notice after two failed checks in a row, and another when the source is back.

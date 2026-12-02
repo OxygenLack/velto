@@ -168,17 +168,11 @@ case "history":
 
 case "refresh":
     guard appIsRunning() else { fail("the Velto app isn't running. Start it with: velto open") }
-    let before = snapshot?.checkedAt
-    DistributedNotificationCenter.default().postNotificationName(Store.refreshNotification, object: nil, deliverImmediately: true)
-    // Sources time out after 10 s, so 15 s covers a full check; past that, show what is there.
-    let deadline = Date().addingTimeInterval(15)
-    var fresh = snapshot
-    while Date() < deadline {
-        Thread.sleep(forTimeInterval: 0.25)
-        fresh = Store.loadSnapshot()
-        if let at = fresh?.checkedAt, at != before { break }
-    }
-    print(Render.alerts(fresh, style: style), terminator: "")
+    // The app answers once a full check that started after this request is saved, not when one already
+    // running ends. A source can wait 10 s for its availability condition and 10 s for its fetch, and a
+    // running check finishes first.
+    _ = send(.refresh, timeout: 45)
+    print(Render.alerts(Store.loadSnapshot(), style: style), terminator: "")
 
 case "doctor":
     doctor()

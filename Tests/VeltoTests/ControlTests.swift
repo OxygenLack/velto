@@ -50,6 +50,7 @@ import Testing
             .saveSource(Source(name: "Lab", kind: .prometheus, url: "http://lab")),
             .pauseNotifications(until: nil),
             .importSources(Data("{}".utf8)),
+            .refresh,
         ]
         for command in commands {
             let request = Control.Request(command: command)

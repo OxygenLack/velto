@@ -46,6 +46,8 @@ final class Monitor: ObservableObject {
     private var recentEvents: [HistoryEvent] = []
     private var lastPrune = Date.distantPast
     private var refreshQueued = false
+    /// `velto refresh` calls waiting for the next full check to start and be saved.
+    private var refreshWaiters: [CheckedContinuation<Void, Never>] = []
     private var lastReminded: [String: Date] = [:]
     /// What `state.json` holds, so it is written only when the reminder map changes.
     private var savedReminded: [String: Date] = [:]
@@ -96,7 +98,18 @@ final class Monitor: ObservableObject {
     /// is queued, not dropped, so a config edit mid-check is still picked up.
     func refresh() {
         guard !isRefreshing else { refreshQueued = true; return }
-        check(config.sources.filter(\.isActive))
+        let waiting = refreshWaiters
+        refreshWaiters = []
+        check(config.sources.filter(\.isActive), waiting: waiting)
+    }
+
+    /// `velto refresh`: returns once a full check that started after this call is applied and saved. A check
+    /// already running doesn't count: its sources may not include them all, and it began before the request.
+    func refreshAndWait() async {
+        await withCheckedContinuation { continuation in
+            refreshWaiters.append(continuation)
+            refresh()
+        }
     }
 
     /// The scheduler tick: checks only the sources whose own interval has passed. Skipped while a check
@@ -107,8 +120,8 @@ final class Monitor: ObservableObject {
         check(config.sources.filter { $0.isActive && config.isDue($0, lastChecked: lastPolled[$0.id], now: now) })
     }
 
-    private func check(_ sources: [Source]) {
-        guard !sources.isEmpty else { return }
+    private func check(_ sources: [Source], waiting: [CheckedContinuation<Void, Never>] = []) {
+        guard !sources.isEmpty else { waiting.forEach { $0.resume() }; return }
         let started = Date()
         let generation = eventGeneration
         for source in sources { lastPolled[source.id] = started }
@@ -133,6 +146,7 @@ final class Monitor: ObservableObject {
                 return results
             }
             apply(results, polled: sources, started: started, generation: generation, at: Date())
+            waiting.forEach { $0.resume() }
             isRefreshing = false
             if refreshQueued { refreshQueued = false; refresh() }
         }

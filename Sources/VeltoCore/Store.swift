@@ -2,7 +2,8 @@ import Foundation
 
 public enum Store {
     public static let bundleID = "co.varell.velto"
-    /// Posted by `velto refresh`; the running app checks all sources when it sees it.
+    /// Posted by older versions of `velto refresh` (it now sends `Control.Command.refresh`); the running app still checks
+    /// all sources when it sees it.
     public static let refreshNotification = Notification.Name("co.varell.velto.refresh")
 
     /// `VELTO_HOME` points everything at another folder: used by the checks, handy for debugging.

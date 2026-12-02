@@ -59,6 +59,9 @@ final class RemoteControl {
         switch command {
         case .ping:
             return nil
+        case .refresh:
+            await monitor.refreshAndWait()
+            return nil
         case let .snooze(sourceID, alert, byName, until):
             _ = try source(sourceID)
             monitor.snooze(alert, in: sourceID, scope: byName ? .name : .alert, until: until)

@@ -37,6 +37,9 @@ public enum Control {
         case preference(Preference, Bool)
         /// Opens the main window on a page: overview, alerts, sources or settings.
         case show(pane: String?)
+        /// Checks every active source. Answered once a full check that started after the request is saved,
+        /// not when a check already running finishes.
+        case refresh
     }
 
     public struct Request: Codable, Sendable {

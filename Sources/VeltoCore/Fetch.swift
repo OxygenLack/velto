@@ -92,7 +92,7 @@ public enum AlertParser {
     }
 
     private struct GrafanaAlert: Decodable {
-        struct State: Decodable { let state: String? }
+        struct State: Decodable { let state: String?; let mutedBy: [String]? }
         let labels: [String: String]
         let annotations: [String: String]?
         let startsAt: String?
@@ -115,6 +115,17 @@ public enum AlertParser {
         return response.filter { ($0.status?.state ?? "active") == "active" }.map {
             alert(labels: $0.labels, annotations: $0.annotations ?? [:], activeAt: $0.startsAt, fingerprint: $0.fingerprint, url: $0.generatorURL)
         }.sorted(by: order)
+    }
+
+    /// Alertmanager `/api/v2/alerts/groups`: the alerts of every group, once each (an alert can sit in
+    /// several routes' groups). Muted (`mutedBy`, state `suppressed`) alerts are left out.
+    public static func alertmanagerGroups(_ data: Data) throws -> [Alert] {
+        struct Group: Decodable { let alerts: [GrafanaAlert] }
+        guard let groups = try? JSONDecoder().decode([Group].self, from: data) else { throw FetchError.unexpectedResponse }
+        var seen = Set<String>()
+        return groups.flatMap(\.alerts).filter { ($0.status?.state ?? "active") == "active" && ($0.status?.mutedBy ?? []).isEmpty }.map {
+            alert(labels: $0.labels, annotations: $0.annotations ?? [:], activeAt: $0.startsAt, fingerprint: $0.fingerprint, url: $0.generatorURL)
+        }.filter { seen.insert($0.id).inserted }.sorted(by: order)
     }
 
     /// Worst first, then longest-firing first: the thing that needs attention sits on top.

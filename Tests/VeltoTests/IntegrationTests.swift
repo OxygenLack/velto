@@ -34,6 +34,25 @@ import Testing
         #expect(IntegrationGroup.allCases.allSatisfy { !$0.kinds.isEmpty }, "every group has at least one kind")
     }
 
+    @Test("#64: Alertmanager groups leave time-interval mutes out") func alertmanagerGroups() throws {
+        let groups = Data(#"""
+        [{"labels":{"alertname":"Night"},"receiver":{"name":"pager"},"alerts":[
+           {"labels":{"alertname":"Night","severity":"critical"},"annotations":{},"startsAt":"2027-01-15T02:00:00Z","fingerprint":"m1",
+            "status":{"state":"suppressed","silencedBy":[],"inhibitedBy":[],"mutedBy":["out-of-hours"]}}]},
+         {"labels":{"alertname":"Disk"},"receiver":{"name":"team"},"alerts":[
+           {"labels":{"alertname":"Disk","severity":"warning"},"annotations":{},"startsAt":"2027-01-15T01:00:00Z","fingerprint":"a1",
+            "status":{"state":"active","silencedBy":[],"inhibitedBy":[],"mutedBy":[]}}]},
+         {"labels":{"alertname":"Disk"},"receiver":{"name":"mail"},"alerts":[
+           {"labels":{"alertname":"Disk","severity":"warning"},"annotations":{},"startsAt":"2027-01-15T01:00:00Z","fingerprint":"a1",
+            "status":{"state":"active","silencedBy":[],"inhibitedBy":[]}}]}]
+        """#.utf8)
+        let alerts = try AlertParser.alertmanagerGroups(groups)
+        #expect(alerts.map(\.id) == ["a1"], "muted alert dropped, alert in two groups listed once")
+        #expect(throws: FetchError.unexpectedResponse) { try AlertParser.alertmanagerGroups(Data("<html>".utf8)) }
+        #expect(Source(kind: .grafana, url: "https://g.example.com").alertsURL()?.absoluteString
+              == "https://g.example.com/api/alertmanager/grafana/api/v2/alerts?active=true&silenced=false&inhibited=false", "grafana keeps the alerts endpoint")
+    }
+
     @Test("Source capabilities follow their connector") func capabilities() {
         let kinds = SourceKind.allCases
         #expect(kinds.filter(\.canSilence) == [.grafana, .alertmanager])

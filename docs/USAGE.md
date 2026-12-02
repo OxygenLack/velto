@@ -17,7 +17,7 @@ To import later, use **Settings → Pulse → Import**. The import carries over 
 | Prometheus | `/api/v1/alerts` |
 | Grafana Mimir | `/prometheus/api/v1/alerts` (tenant sent as `X-Scope-OrgID`) |
 | Grafana Alerting | `/api/alertmanager/grafana/api/v2/alerts` |
-| Alertmanager | `/api/v2/alerts` (standalone, e.g. `https://alertmanager.example.com`) |
+| Alertmanager | `/api/v2/alerts/groups` (standalone, e.g. `https://alertmanager.example.com`); alerts muted by a time interval are left out like silenced ones (Alertmanager 0.28+) |
 | Grafana Loki | `/prometheus/api/v1/alerts` for firing ruler alerts, plus a **Ready** check from `/ready` (tenant sent as `X-Scope-OrgID`; username and password or bearer token). A gateway that hides `/ready` leaves the check unknown, not critical |
 | Mimir Alertmanager | type Alertmanager with `https://mimir.example.com/alertmanager`; tenant sent as `X-Scope-OrgID` |
 | Status page | `/api/v2/summary.json` of any Atlassian Statuspage, e.g. `https://www.githubstatus.com` |

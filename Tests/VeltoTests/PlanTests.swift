@@ -84,7 +84,7 @@ import Testing
         let extra = ClaudeStatusLine.parse(stdin: Data(#"{"rate_limits":{"seven_day_opus":{"used_percentage":3},"five_hour":{"used_percentage":5},"spend_limit":{"amount":4}}}"#.utf8))
         #expect(extra?.windows.map(\.label) == ["5-hour", "Seven day opus"], "unknown windows by key, after known ones")
 
-        #expect(ClaudeStatusLine.fallbackLine(both) == "Claude 5h 68% · wk 21%")
+        #expect(ClaudeStatusLine.fallbackLine(both, now: now) == "Claude 5h 68% · wk 21%")
         #expect(ClaudeStatusLine.fallbackLine(nil) == "Claude")
     }
 
@@ -189,28 +189,30 @@ import Testing
         defer { try? FileManager.default.removeItem(at: dir) }
         let usageURL = dir.appendingPathComponent("claude-usage.json")
         let input = Data(Self.statusJSON.utf8)
+        // Before the fixture's resets_at, so the fallback line shows the saved values.
+        let now = Date(timeIntervalSince1970: 1_796_000_000)
 
-        #expect(await ClaudeStatusLine.run(stdin: input, then: "cat", usageURL: usageURL) == Self.statusJSON, "wrapped command gets stdin")
+        #expect(await ClaudeStatusLine.run(stdin: input, then: "cat", usageURL: usageURL, now: now) == Self.statusJSON, "wrapped command gets stdin")
         let saved = try Store.decoder.decode(PlanUsage.self, from: Data(contentsOf: usageURL))
         #expect(saved.windows.map(\.usedPercent) == [68, 21.4])
         let attributes = try FileManager.default.attributesOfItem(atPath: usageURL.path)
         #expect((attributes[.posixPermissions] as? Int) == 0o600)
 
         let start = Date()
-        #expect(await ClaudeStatusLine.run(stdin: input, then: "sleep 5", usageURL: usageURL) == "Claude 5h 68% · wk 21%")
+        #expect(await ClaudeStatusLine.run(stdin: input, then: "sleep 5", usageURL: usageURL, now: now) == "Claude 5h 68% · wk 21%")
         #expect(Date().timeIntervalSince(start) < 3.5, "timeout falls back within about 3 s")
-        #expect(await ClaudeStatusLine.run(stdin: input, then: "exit 1", usageURL: usageURL) == "Claude 5h 68% · wk 21%")
-        #expect(await ClaudeStatusLine.run(stdin: input, then: nil, usageURL: usageURL) == "Claude 5h 68% · wk 21%")
+        #expect(await ClaudeStatusLine.run(stdin: input, then: "exit 1", usageURL: usageURL, now: now) == "Claude 5h 68% · wk 21%")
+        #expect(await ClaudeStatusLine.run(stdin: input, then: nil, usageURL: usageURL, now: now) == "Claude 5h 68% · wk 21%")
 
         let modified = attributes[.modificationDate] as? Date
-        _ = await ClaudeStatusLine.run(stdin: input, then: nil, usageURL: usageURL)
+        _ = await ClaudeStatusLine.run(stdin: input, then: nil, usageURL: usageURL, now: now)
         #expect(try FileManager.default.attributesOfItem(atPath: usageURL.path)[.modificationDate] as? Date == modified, "unchanged usage leaves the file alone")
 
         let onlyFive = Data(#"{"rate_limits":{"five_hour":{"used_percentage":70}}}"#.utf8)
-        _ = await ClaudeStatusLine.run(stdin: onlyFive, then: nil, usageURL: usageURL)
+        _ = await ClaudeStatusLine.run(stdin: onlyFive, then: nil, usageURL: usageURL, now: now)
         let merged = try Store.decoder.decode(PlanUsage.self, from: Data(contentsOf: usageURL))
         #expect(merged.windows.map(\.usedPercent) == [70, 21.4], "a window no longer sent keeps its last value")
-        #expect(await ClaudeStatusLine.run(stdin: Data("{}".utf8), then: nil, usageURL: usageURL) == "Claude 5h 70% · wk 21%", "no limits: the saved ones")
+        #expect(await ClaudeStatusLine.run(stdin: Data("{}".utf8), then: nil, usageURL: usageURL, now: now) == "Claude 5h 70% · wk 21%", "no limits: the saved ones")
     }
 }
 
@@ -222,5 +224,23 @@ extension PlanTests {
         #expect(LaunchWindow.decide(config: config, hasImportNotes: false, hasConfigError: true) == .settings)
         #expect(LaunchWindow.decide(config: Config(sources: [prod]), hasImportNotes: false, hasConfigError: false) == nil)
         #expect(LaunchWindow.decide(config: Config(sources: [prod]), hasImportNotes: true, hasConfigError: false) == .settings)
+    }
+
+    @Test("Statusline fallback zeroes a reset window and keeps the order (#86)") func statuslineResetWindow() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("velto-run-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let usageURL = dir.appendingPathComponent("claude-usage.json")
+        let now = Date(timeIntervalSince1970: 1_796_000_000)
+        let saved = PlanUsage(windows: [PlanWindow(id: "five_hour", minutes: 300, usedPercent: 96, resetsAt: now.addingTimeInterval(-60)),
+                                        PlanWindow(id: "seven_day", minutes: 10080, usedPercent: 20, resetsAt: now.addingTimeInterval(86400))],
+                              observedAt: now.addingTimeInterval(-3600))
+        try Store.writeData(Store.encoder.encode(saved), to: usageURL)
+
+        let weekly = Data(#"{"rate_limits":{"seven_day":{"used_percentage":21,"resets_at":1796086400}}}"#.utf8)
+        #expect(await ClaudeStatusLine.run(stdin: weekly, then: nil, usageURL: usageURL, now: now) == "Claude 5h 0% · wk 21%")
+        let merged = try Store.decoder.decode(PlanUsage.self, from: Data(contentsOf: usageURL))
+        #expect(merged.windows.map(\.id) == ["five_hour", "seven_day"], "a dropped window keeps its place")
+        #expect(await ClaudeStatusLine.run(stdin: Data("{}".utf8), then: nil, usageURL: usageURL, now: now) == "Claude 5h 0% · wk 21%", "saved file alone")
+        #expect(ClaudeStatusLine.fallbackLine(saved, now: now.addingTimeInterval(-120)) == "Claude 5h 96% · wk 20%", "before the reset")
     }
 }

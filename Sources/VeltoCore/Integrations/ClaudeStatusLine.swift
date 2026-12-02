@@ -16,8 +16,12 @@ public enum ClaudeStatusLine {
             guard let window = value as? [String: Any], let used = (window["used_percentage"] as? NSNumber)?.doubleValue else { return nil }
             return PlanWindow(id: key, minutes: knownWindows[key], usedPercent: used, resetsAt: date(window["resets_at"]))
         }
-        .sorted { ($0.minutes ?? .max, $0.id) < ($1.minutes ?? .max, $1.id) }
-        return windows.isEmpty ? nil : PlanUsage(windows: windows, observedAt: now)
+        return windows.isEmpty ? nil : PlanUsage(windows: ordered(windows), observedAt: now)
+    }
+
+    /// Shortest window first, then by key: "5h" before "wk", whatever order they were sent or merged in.
+    static func ordered(_ windows: [PlanWindow]) -> [PlanWindow] {
+        windows.sorted { ($0.minutes ?? .max, $0.id) < ($1.minutes ?? .max, $1.id) }
     }
 
     /// Unix seconds, or an ISO 8601 string just in case.
@@ -26,22 +30,26 @@ public enum ClaudeStatusLine {
         return (value as? String).flatMap(CodexLog.date)
     }
 
-    /// What Velto prints when there is no command to wrap, or it failed: "Claude 5h 68% · wk 21%".
-    public static func fallbackLine(_ usage: PlanUsage?) -> String {
+    /// What Velto prints when there is no command to wrap, or it failed: "Claude 5h 68% · wk 21%". A window
+    /// that has reset since it was saved shows 0 %, as in the app.
+    public static func fallbackLine(_ usage: PlanUsage?, now: Date = Date()) -> String {
         guard let usage, !usage.windows.isEmpty else { return "Claude" }
-        return "Claude " + usage.windows.map { "\($0.shortLabel) \(Int($0.usedPercent.rounded()))%" }.joined(separator: " · ")
+        return "Claude " + usage.windows.map { window in
+            let used = window.resetsAt.map { $0 <= now } == true ? 0 : window.usedPercent
+            return "\(window.shortLabel) \(Int(used.rounded()))%"
+        }.joined(separator: " · ")
     }
 
     /// Saves the limits (when they changed), runs `then` with the same stdin, and returns what to print.
     /// The wrapped command gets `timeout` seconds; when it fails, times out or prints nothing, Velto's own
     /// line stands in, so the status line never goes blank.
-    public static func run(stdin: Data, then command: String?, usageURL: URL, timeout: TimeInterval = 2) async -> String {
+    public static func run(stdin: Data, then command: String?, usageURL: URL, timeout: TimeInterval = 2, now: Date = Date()) async -> String {
         let saved = (try? Data(contentsOf: usageURL)).flatMap { try? Store.decoder.decode(PlanUsage.self, from: $0) }
-        var usage = parse(stdin: stdin)
+        var usage = parse(stdin: stdin, now: now)
         if var fresh = usage {
             // A window Claude Code stopped sending (it drops one once it resets) keeps its last value;
             // the reset rule turns it to 0 % in the app.
-            fresh.windows += (saved?.windows ?? []).filter { old in !fresh.windows.contains { $0.id == old.id } }
+            fresh.windows = ordered(fresh.windows + (saved?.windows ?? []).filter { old in !fresh.windows.contains { $0.id == old.id } })
             usage = fresh
             // Same numbers: leave the file alone, but refresh it once a minute so "updated … ago" stays honest.
             if saved?.windows != fresh.windows || fresh.observedAt.timeIntervalSince(saved?.observedAt ?? .distantPast) > 60 {
@@ -55,7 +63,7 @@ public enum ClaudeStatusLine {
            !output.timedOut, output.status == 0, !output.stdout.isEmpty {
             return output.stdout
         }
-        return fallbackLine(usage)
+        return fallbackLine(usage, now: now)
     }
 
     /// `'it'\''s'`: safe to paste into `sh -c`.

@@ -184,7 +184,7 @@ Velto notifies when an alert starts firing. Settings → Notifications tunes wha
 - **Sound:** for critical alerts (default), every notification, or never.
 - **Reminders:** re-notify every 30 minutes, hour or 4 hours while a critical alert keeps firing. Reminder timing survives a restart; a reminder that came due while Velto was closed arrives on the first check.
 - **Resolved:** optional "Resolved" notices say how long the alert fired. A resolved alert's firing notification is removed from Notification Center either way.
-- **Unreachable sources:** optional notice after two failed checks in a row, and another when the source is back.
+- **Unreachable sources:** optional notice after two failed checks in a row at least 30 seconds apart, and another when the source is back. A source that went down during quiet hours or a pause is announced once they end, and "is back" only follows a notice that was posted.
 - **Pause notifications:** a one-off break for 1 hour, 4 hours or until 09:00 tomorrow, from the bell in the menu, the window header or the right-click menu. The menu shows `Notifications paused until 14:00 · Resume`.
 - **Actions:** alert notifications offer Snooze 1 Hour, Snooze 4 Hours and Snooze Until Tomorrow, plus **Open in Browser** when the alert has a link or runbook. A summary of more than three alerts offers Snooze All 1 Hour and Pause Notifications 1 Hour.
 - **Send Test Notification** checks that macOS lets Velto through. If notifications are blocked, Settings says so with a link to System Settings.

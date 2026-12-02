@@ -118,25 +118,37 @@ public struct AppState: Codable, Equatable, Sendable {
 }
 
 /// Turns failed checks into "unreachable" and "back online" notices. One failed check is a blip: a
-/// source counts as down after `threshold` failures in a row, and only a source that was reported
-/// down is reported back.
+/// source counts as down after `threshold` failures in a row that span at least `minimumSpan`, so a
+/// refresh queued right behind a failing check is not the second strike. Only an outage that was
+/// announced is reported back.
 public struct OutageTracker: Sendable {
     public static let threshold = 2
+    public static let minimumSpan: TimeInterval = 30
     private var streaks: [UUID: Int] = [:]
+    private var firstFailure: [UUID: Date] = [:]
     private var reported: Set<UUID> = []
 
     public init() {}
 
-    /// Call with the sources checked in this round, after merging.
-    public mutating func update(_ checked: [SourceSnapshot]) -> (down: [SourceSnapshot], up: [SourceSnapshot]) {
+    /// Call with the sources checked in this round, after merging. A down source is offered every round
+    /// until `announce` accepts it (notifications paused, quiet hours), and only accepted ones come back
+    /// in `up`, so "is back" never follows a notice that was not posted.
+    public mutating func update(_ checked: [SourceSnapshot], now: Date,
+                                announce: (SourceSnapshot) -> Bool = { _ in true }) -> (down: [SourceSnapshot], up: [SourceSnapshot]) {
         var down: [SourceSnapshot] = [], up: [SourceSnapshot] = []
         for source in checked {
             if source.isOffline {
                 let streak = (streaks[source.id] ?? 0) + 1
                 streaks[source.id] = streak
-                if streak >= Self.threshold, reported.insert(source.id).inserted { down.append(source) }
+                let since = firstFailure[source.id] ?? now
+                firstFailure[source.id] = since
+                guard streak >= Self.threshold, now.timeIntervalSince(since) >= Self.minimumSpan,
+                      !reported.contains(source.id), announce(source) else { continue }
+                reported.insert(source.id)
+                down.append(source)
             } else {
                 streaks[source.id] = 0
+                firstFailure[source.id] = nil
                 if reported.remove(source.id) != nil { up.append(source) }
             }
         }
@@ -146,6 +158,7 @@ public struct OutageTracker: Sendable {
     /// Forgets a source that was removed or switched off, so it isn't reported back later.
     public mutating func forget(_ id: UUID) {
         streaks[id] = nil
+        firstFailure[id] = nil
         reported.remove(id)
     }
 }

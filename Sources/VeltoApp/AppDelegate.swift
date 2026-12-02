@@ -92,6 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         monitor.onResolvedAlerts = { [weak self] alerts in self?.notifier.postResolved(alerts) }
         monitor.onEndedAlerts = { [weak self] alerts in self?.notifier.withdraw(alerts) }
         monitor.onReminders = { [weak self] alerts in self?.notifier.postReminders(alerts) }
+        monitor.onRecoveredSources = { [weak self] sources in self?.notifier.withdrawOutages(sources) }
         monitor.onOutages = { [weak self] down, up in self?.notifier.postOutages(down: down, up: up) }
         monitor.onInfrastructureEvents = { [weak self] events in self?.eventRouter.receive(events) }
         eventRouter.isCurrent = { [weak self] event, now in self?.monitor.isCurrent(event, at: now) == true }

@@ -37,6 +37,8 @@ final class Monitor: ObservableObject {
     var onReminders: (([(source: SourceSnapshot, alert: Alert)]) -> Void)?
     /// Sources that went unreachable for two checks in a row, and ones that came back.
     var onOutages: ((_ down: [SourceSnapshot], _ up: [SourceSnapshot]) -> Void)?
+    /// Sources back from an announced outage, notifiable or not: their "unreachable" notice is out of date.
+    var onRecoveredSources: (([SourceSnapshot]) -> Void)?
     var onInfrastructureEvents: (([InfrastructureEvent]) -> Void)?
 
     private var timer: Timer?
@@ -189,6 +191,7 @@ final class Monitor: ObservableObject {
             case .newAlerts(let items): onNewAlerts?(items)
             case .resolved(let items): onResolvedAlerts?(items)
             case .reminders(let items): onReminders?(items)
+            case .recovered(let sources): onRecoveredSources?(sources)
             case let .outages(down, up): onOutages?(down, up)
             }
         }

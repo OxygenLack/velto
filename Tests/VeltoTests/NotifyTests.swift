@@ -143,15 +143,20 @@ import Testing
 
         // Outages: two failures in a row, reported back once.
         var tracker = OutageTracker()
-        #expect(tracker.update([failed(prod)]).down.isEmpty, "one failure is a blip")
-        #expect(tracker.update([failed(prod)]).down.map(\.id) == [prod.id], "second failure reports down")
-        #expect(tracker.update([failed(prod)]).down.isEmpty, "down reported once")
-        #expect(tracker.update([ok(prod)]).up.map(\.id) == [prod.id], "recovery reported")
-        _ = tracker.update([failed(lab)])
-        #expect(tracker.update([ok(lab)]).up.isEmpty, "a blip isn't reported back")
-        _ = tracker.update([failed(lab)]); _ = tracker.update([failed(lab)])
+        var clock = now
+        func tick(_ checked: [SourceSnapshot]) -> (down: [SourceSnapshot], up: [SourceSnapshot]) {
+            clock += 60
+            return tracker.update(checked, now: clock)
+        }
+        #expect(tick([failed(prod)]).down.isEmpty, "one failure is a blip")
+        #expect(tick([failed(prod)]).down.map(\.id) == [prod.id], "second failure reports down")
+        #expect(tick([failed(prod)]).down.isEmpty, "down reported once")
+        #expect(tick([ok(prod)]).up.map(\.id) == [prod.id], "recovery reported")
+        _ = tick([failed(lab)])
+        #expect(tick([ok(lab)]).up.isEmpty, "a blip isn't reported back")
+        _ = tick([failed(lab)]); _ = tick([failed(lab)])
         tracker.forget(lab.id)
-        #expect(tracker.update([ok(lab)]).up.isEmpty, "forgotten sources aren't reported back")
+        #expect(tick([ok(lab)]).up.isEmpty, "forgotten sources aren't reported back")
 
         // Backup round trip and dedupe.
         let data = try Backup.export([prod, lab])
@@ -224,6 +229,26 @@ import Testing
         var last = Reminders.seed([source], now: at(9, 30), keeping: saved)
         #expect(Reminders.due([source], last: &last, interval: 3600, now: at(9, 59)).isEmpty, "not due at 09:59")
         #expect(Reminders.due([source], last: &last, interval: 3600, now: at(10, 0)).map(\.alert.id) == [alert.id], "due at 10:00")
+    }
+
+    @Test("#75: an outage needs failures that span time, not just two checks") func outageSpan() {
+        var tracker = OutageTracker()
+        #expect(tracker.update([failed(prod)], now: now).down.isEmpty)
+        #expect(tracker.update([failed(prod)], now: now + 1).down.isEmpty, "a refresh queued behind a failing check is no second strike")
+        #expect(tracker.update([failed(prod)], now: now + 60).down.map(\.id) == [prod.id], "still failing a minute later: down")
+        _ = tracker.update([ok(prod)], now: now + 61)
+        _ = tracker.update([failed(prod)], now: now + 62)
+        #expect(tracker.update([failed(prod)], now: now + 63).down.isEmpty, "a recovery restarts the span")
+    }
+
+    @Test("#29: only an announced outage is reported back; an unannounced one is offered again") func outageAnnounced() {
+        var tracker = OutageTracker()
+        _ = tracker.update([failed(prod)], now: now)
+        #expect(tracker.update([failed(prod)], now: now + 60, announce: { _ in false }).down.isEmpty, "held back: not announced")
+        #expect(tracker.update([ok(prod)], now: now + 120).up.isEmpty, "no 'is back' for an outage nobody was told about")
+        _ = tracker.update([failed(prod)], now: now + 180)
+        _ = tracker.update([failed(prod)], now: now + 240, announce: { _ in false })
+        #expect(tracker.update([failed(prod)], now: now + 300).down.map(\.id) == [prod.id], "announced once the rules allow it")
     }
 
     @Test("A reminder that came due while closed arrives on the first round") func dueWhileClosed() {

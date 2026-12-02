@@ -47,6 +47,8 @@ public enum CheckRound {
         /// Only when the user asked to hear about resolved alerts.
         case resolved([Item])
         case reminders([Item])
+        /// Every source back from an announced outage, notifiable or not: its "unreachable" notice is out of date.
+        case recovered([SourceSnapshot])
         case outages(down: [SourceSnapshot], up: [SourceSnapshot])
     }
 
@@ -106,16 +108,16 @@ public enum CheckRound {
         let reminders = config.remindMinutes.map { minutes in
             Reminders.due(state.snapshot.sources, last: &state.lastReminded, interval: TimeInterval(minutes * 60), now: now)
         } ?? []
-        let outage = state.outages.update(checked)
+        let outage = state.outages.update(checked, now: now) { config.shouldNotifySource($0.id, now: now) }
         let new = started.filter(notifiable)
         let resolved = ended.filter(notifiable)
         if !new.isEmpty { effects.append(.newAlerts(new)) }
         if !resolved.isEmpty, config.notifyResolved { effects.append(.resolved(resolved)) }
         let remind = reminders.filter(notifiable)
         if !remind.isEmpty { effects.append(.reminders(remind)) }
-        let down = outage.down.filter { config.shouldNotifySource($0.id, now: now) }
+        if !outage.up.isEmpty { effects.append(.recovered(outage.up)) }
         let up = outage.up.filter { config.shouldNotifySource($0.id, now: now) }
-        if !down.isEmpty || !up.isEmpty { effects.append(.outages(down: down, up: up)) }
+        if !outage.down.isEmpty || !up.isEmpty { effects.append(.outages(down: outage.down, up: up)) }
         return effects
     }
 

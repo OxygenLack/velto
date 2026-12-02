@@ -12,6 +12,7 @@ import Testing
             case .newAlerts: "new"
             case .resolved: "resolved"
             case .reminders: "reminders"
+            case .recovered: "recovered"
             case .outages: "outages"
             }
         }
@@ -72,5 +73,21 @@ import Testing
         let before = state.snapshot.sources[0]
         _ = CheckRound.apply([prod.id: .checked(.success(SourceResult()))], polled: [prod], started: now, generation: state.eventGeneration, to: &state, now: now)
         #expect(state.snapshot.sources[0].alerts == before.alerts, "an answer from the old URL is dropped")
+    }
+
+    @Test("#29: a source back during a pause has its notice withdrawn, and is not reported back after a held-back outage") func outageWithdrawn() {
+        var state = CheckRound.State(config: Config(sources: [prod], notifyOffline: true), snapshot: Snapshot(sources: [ok(prod)]))
+        var t = now
+        func run(_ result: Result<SourceResult, Error>) -> [String] {
+            t += 60
+            return names(CheckRound.apply([prod.id: .checked(result)], polled: [prod], started: t, generation: state.eventGeneration, to: &state, now: t))
+        }
+        _ = run(.failure(FetchError.http(502)))
+        #expect(run(.failure(FetchError.http(502))) == ["outages"], "down announced")
+        state.config.notificationsPausedUntil = t + 3600
+        #expect(run(.success(SourceResult())) == ["recovered"], "back while paused: withdrawn, not announced")
+        _ = run(.failure(FetchError.http(502)))
+        #expect(run(.failure(FetchError.http(502))).isEmpty, "down while paused: not announced")
+        #expect(run(.success(SourceResult())).isEmpty, "back from an unannounced outage: nothing")
     }
 }

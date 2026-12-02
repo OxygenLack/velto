@@ -129,6 +129,12 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         center.removeDeliveredNotifications(withIdentifiers: ended.map { id($0.source, $0.alert) })
     }
 
+    /// A source that is back: its "unreachable" notice is out of date, even when "is back" is not posted.
+    func withdrawOutages(_ sources: [SourceSnapshot]) {
+        guard let center, !sources.isEmpty else { return }
+        center.removeDeliveredNotifications(withIdentifiers: sources.map { "outage-\($0.id.uuidString)" })
+    }
+
     func postOutages(down: [SourceSnapshot], up: [SourceSnapshot]) {
         guard Self.isEnabled, let center else { return }
         for source in down {
@@ -141,7 +147,6 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             add(content, id: "outage-\(source.id.uuidString)", in: center)
         }
         for source in up {
-            center.removeDeliveredNotifications(withIdentifiers: ["outage-\(source.id.uuidString)"])
             let content = UNMutableNotificationContent()
             content.title = "\(source.name) is back"
             content.body = source.attention() == 0 ? "Reachable again · all clear" : "Reachable again · \(source.attention()) firing"

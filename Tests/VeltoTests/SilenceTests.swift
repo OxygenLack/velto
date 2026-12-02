@@ -81,4 +81,18 @@ import Testing
         #expect(Format.until(now.addingTimeInterval(10 * 86400), now: now, calendar: utc) == "10 Dec 12:00")
         #expect(Format.until(Mute.resolvedEnd, now: now) == "resolved")
     }
+
+    @Test("Until resolved needs a match") func untilResolvedNeedsMatch() {
+        let source = UUID()
+        let db2 = alert("1", "DiskSpaceLow", ["alertname": "DiskSpaceLow", "instance": "db-02"])
+        let typo = [LabelMatcher("instance", .equal, "db-20")]
+        var mutes = [Mute(sourceID: source, alertName: "x", until: Date(), matchers: typo, untilResolved: true)]
+        var snapshot = SourceSnapshot(source: Source(id: source, name: "p", kind: .alertmanager))
+        snapshot.alerts = [db2]
+        Snooze.endResolved(&mutes, source: snapshot)
+        #expect(mutes.isEmpty, "a snooze that matches nothing ends at the next check")
+        #expect(Snooze.untilResolvedProblem(typo, alerts: [db2]) != nil, "so it is refused up front")
+        #expect(Snooze.untilResolvedProblem(typo, alerts: []) != nil)
+        #expect(Snooze.untilResolvedProblem([LabelMatcher("instance", .equal, "db-02")], alerts: [db2]) == nil)
+    }
 }

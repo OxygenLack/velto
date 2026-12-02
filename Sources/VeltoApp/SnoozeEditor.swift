@@ -46,7 +46,13 @@ struct SnoozeEditor: View {
     private var source: Source? { monitor.config.sources.first { $0.id == sourceID } }
     private var canSilence: Bool { source?.kind.canSilence == true }
     private var matchers: [LabelMatcher] { rows.filter(\.on).map(\.matcher) }
-    private var valid: Bool { !matchers.isEmpty && matchers.allSatisfy(\.isValid) && (ending != .custom || customDate > Date()) }
+    private var valid: Bool {
+        !matchers.isEmpty && matchers.allSatisfy(\.isValid) && (ending != .custom || customDate > Date()) && resolvedProblem == nil
+    }
+    private var resolvedProblem: String? {
+        guard action == .snooze, ending == .resolved else { return nil }
+        return Snooze.untilResolvedProblem(matchers, alerts: monitor.snapshot.sources.first { $0.id == sourceID }?.alerts ?? [])
+    }
     private var durations: [(label: String, until: Date)] { Snooze.durations(now: opened) }
 
     private var until: Date {
@@ -176,6 +182,9 @@ struct SnoozeEditor: View {
                 }
                 .labelsHidden()
                 .frame(width: 220)
+            }
+            if let resolvedProblem {
+                Text(resolvedProblem).font(.system(size: 11.5)).foregroundStyle(Glass.warning)
             }
             if ending == .custom {
                 GlassRow(label: "Ends") {

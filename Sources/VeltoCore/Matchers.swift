@@ -77,6 +77,12 @@ extension Snooze {
         return minutes.map { ($0.0, now.addingTimeInterval($0.1 * 60)) } + [("Until Tomorrow 09:00", nine)]
     }
 
+    /// Why an "until resolved" snooze with these matchers cannot be made, or nil. `endResolved` drops one
+    /// that matches none of the source's alerts at the next successful check, so it needs a firing match now.
+    public static func untilResolvedProblem(_ matchers: [LabelMatcher], alerts: [Alert]) -> String? {
+        alerts.contains(where: matchers.matches) ? nil : "No firing alert matches · an until-resolved snooze would end at the next check"
+    }
+
     /// Drops "until resolved" snoozes of a source that no longer match any of its alerts. Only call it
     /// after a successful check: a cached list from an unreachable source proves nothing.
     public static func endResolved(_ mutes: inout [Mute], source: SourceSnapshot) {

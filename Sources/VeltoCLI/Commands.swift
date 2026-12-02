@@ -107,6 +107,9 @@ func snoozeCommand() {
     }
     if !conditions.isEmpty {
         guard let source = source ?? (config.sources.count == 1 ? config.sources[0] : nil) else { fail("--match needs --source") }
+        if untilResolved, let problem = Snooze.untilResolvedProblem(conditions, alerts: snapshot?.sources.first { $0.id == source.id }?.alerts ?? []) {
+            fail(problem)
+        }
         print(send(.snoozeMatching(source: source.id, matchers: conditions, until: end, untilResolved: untilResolved)) ?? "")
         return
     }

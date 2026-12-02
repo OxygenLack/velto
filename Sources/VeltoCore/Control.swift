@@ -87,9 +87,10 @@ public enum Parse {
         let value = text.trimmingCharacters(in: .whitespaces).lowercased()
         if value == "tomorrow" { return Snooze.presets(now: now, calendar: calendar)[2].until }
         if let minutes = clock(value) {
-            let start = calendar.startOfDay(for: now)
-            guard let today = calendar.date(byAdding: .minute, value: minutes, to: start) else { return nil }
-            return today > now ? today : calendar.date(byAdding: .day, value: 1, to: today)
+            // Set the wall-clock time rather than adding minutes to midnight, which is an hour off on DST days.
+            let (hour, minute) = (minutes / 60, minutes % 60)
+            if let today = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: now), today > now { return today }
+            return calendar.nextDate(after: now, matching: DateComponents(hour: hour, minute: minute, second: 0), matchingPolicy: .nextTime)
         }
         return seconds(value, units: ["m": 60, "h": 3600, "d": 86400, "w": 604_800]).map { now.addingTimeInterval($0) }
     }

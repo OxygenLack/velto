@@ -29,6 +29,16 @@ import Testing
         #expect(Parse.bool("ON") == true && Parse.bool("no") == false && Parse.bool("maybe") == nil)
     }
 
+    @Test("Clock times on DST change days") func clockOnDSTDays() {
+        let calendar = calendar
+        func at(_ month: Int, _ day: Int, _ hour: Int, _ minute: Int = 0) -> Date {
+            calendar.date(from: DateComponents(year: 2026, month: month, day: day, hour: hour, minute: minute))!
+        }
+        #expect(Parse.until("14:30", now: at(10, 25, 13, 45), calendar: calendar) == at(10, 25, 14, 30), "fall back: today, not Monday")
+        #expect(Parse.until("14:30", now: at(3, 29, 10), calendar: calendar) == at(3, 29, 14, 30), "spring forward: 14:30, not 15:30")
+        #expect(Parse.until("09:00", now: at(10, 25, 13, 45), calendar: calendar) == at(10, 26, 9), "past time is the next day")
+    }
+
     @Test("Matchers from the command line") func matchers() {
         func text(_ input: String) -> String? { LabelMatcher(parsing: input)?.text }
         #expect(text(#"instance="db-02""#) == #"instance="db-02""#)

@@ -51,7 +51,8 @@ public enum Render {
         let nameWidth = min(36, (shown.flatMap(\.1).map { $0.name.count + (grouped ? 4 : 0) }
             + groups.flatMap(\.breaches).map(\.name.count)).max() ?? 0)
         func pad(_ text: String) -> String {
-            text.count > nameWidth ? String(text.prefix(nameWidth - 1)) + "…" : text.padding(toLength: nameWidth, withPad: " ", startingAt: 0)
+            let width = max(nameWidth, 1)
+            return text.count > width ? String(text.prefix(width - 1)) + "…" : text.padding(toLength: width, withPad: " ", startingAt: 0)
         }
         for (group, alerts) in shown {
             out += "\n  " + style.bold(group.name) + "  "
@@ -84,7 +85,8 @@ public enum Render {
                     + (alert.flapCount.map { "  " + style.warning("⟳ \($0)× in 1h") } ?? "") + "\n"
                 if let runbook = alert.runbookURL { out += "      " + style.muted("runbook: \(runbook.absoluteString)") + "\n" }
             }
-            for check in group.checks where check.state.isBreach && filter.minimum >= check.state.severity {
+            // A paused source's cached checks are not current: like `breaches`, leave them out.
+            for check in group.breaches where filter.minimum >= check.state.severity {
                 out += "    " + style.severity(check.state.severity, "●") + " " + pad(check.name) + "  " + style.muted(check.display) + "\n"
             }
             let resolved = group.resolved.filter { now.timeIntervalSince($0.resolvedAt) < SnapshotMerge.resolvedWindow }

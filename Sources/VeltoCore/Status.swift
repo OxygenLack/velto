@@ -118,7 +118,8 @@ public struct Status: Equatable, Sendable {
 public enum Format {
     /// Firing durations: "8m", "2h 5m", "3d 4h". Under a minute counts as "1m" so it never reads "0m".
     public static func duration(_ seconds: TimeInterval) -> String {
-        let s = max(0, Int(seconds))
+        // Int(_:) traps on NaN, infinity and values beyond its range.
+        let s = seconds.isNaN ? 0 : Int(min(max(seconds, 0), Double(Int.max / 2)))
         let d = s / 86400, h = s % 86400 / 3600, m = s % 3600 / 60
         if d > 0 { return h > 0 ? "\(d)d \(h)h" : "\(d)d" }
         if h > 0 { return m > 0 ? "\(h)h \(m)m" : "\(h)h" }

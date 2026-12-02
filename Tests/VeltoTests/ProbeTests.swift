@@ -76,3 +76,13 @@ import Testing
         #expect(await ProbeRunner.run(Probe(type: .ssh, target: "127.0.0.1:\(gone.port)"), skipTLSVerify: false).display == "closed", "SSH port closed")
     }
 }
+
+extension ProbeTests {
+    @Test("hostAndPort rejects ports above 65535 (#46)") func invalidPorts() {
+        #expect(Probe.hostAndPort("https://h:70000", defaultPort: nil) == nil)
+        #expect(Probe.hostAndPort("tcp://db:99999", defaultPort: nil) == nil)
+        #expect(Probe.hostAndPort("https://h:70000", defaultPort: 443) == nil, "an invalid port is not replaced by the default")
+        #expect(Probe.hostAndPort("https://h:8443", defaultPort: nil)?.port == 8443)
+        #expect(Probe.hostAndPort("https://h", defaultPort: nil)?.port == 443)
+    }
+}

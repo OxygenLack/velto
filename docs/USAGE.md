@@ -3,7 +3,7 @@
 ## Getting started
 
 1. Open Velto and click its icon in the macOS menu bar.
-2. Open **Sources** and choose **Add Source**. Select the source type and enter its base URL and any required tenant or credentials. Velto saves your changes as you edit.
+2. On first launch Velto opens **Sources** and suggests what it found on your Mac; click one to add it. Otherwise choose **Add Source**, select the source type and enter its base URL and any required tenant or credentials. Velto saves your changes as you edit. A new source you leave without a name or URL is discarded.
 3. Choose **Check Now** to fetch alerts. Click a source to see its alerts and when it last checked in.
 
 Allow Velto notifications in macOS System Settings if you want to be notified when an alert starts firing. Velto imports sources from `~/.config/pulse/config.toml` on first launch if you previously used Pulse.
@@ -332,6 +332,8 @@ exec /opt/homebrew/bin/velto status --format xbar
 ## How it works
 
 The app checks every source on an interval (30 seconds by default) and writes `~/Library/Application Support/co.varell.velto/snapshot.json`. Everything else reads that file. When a check fails, the last good alerts stay visible and are marked as cached.
+
+Only one copy of the app runs at a time; opening a second one brings the running one forward. A source or setting that this version doesn't recognise (for example one written by a newer Velto) is skipped and the rest of `config.json` still loads. If `config.json` can't be read at all, Velto shows the error in Settings and leaves both `config.json` and `snapshot.json` untouched until you fix it.
 
 ## Troubleshooting
 

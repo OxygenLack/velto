@@ -128,3 +128,61 @@ extension VeltoHome {
         }
     }
 }
+
+extension VeltoHome.StoreTests {
+    private func temporaryDirectory() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("velto-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    @Test("Unreadable config and settings throw; missing ones don't (#55)") func unreadable() throws {
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let config = dir.appendingPathComponent("config.json")
+        #expect(try Store.loadConfig(config) == nil, "missing file")
+        #expect(try ClaudeSettings.load(dir.appendingPathComponent("settings.json")).isEmpty, "missing settings")
+        for url in [config, dir.appendingPathComponent("settings.json")] {
+            try Data("{}".utf8).write(to: url)
+            try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: url.path)
+        }
+        defer {
+            for name in ["config.json", "settings.json"] {
+                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: dir.appendingPathComponent(name).path)
+            }
+        }
+        #expect(throws: (any Error).self) { try Store.loadConfig(config) }
+        #expect(throws: (any Error).self) { try ClaudeSettings.load(dir.appendingPathComponent("settings.json")) }
+    }
+
+    @Test("Unknown values skip one entry, not the whole config (#6)") func lenientConfig() throws {
+        let json = #"""
+        {"version": 2, "notifyMinimum": "someday", "sound": "trumpet",
+         "sources": [{"kind": "futurekind", "url": "https://a.example.com"},
+                     {"kind": "prometheus", "url": "https://b.example.com", "auth": "magic", "notify": "louder",
+                      "probes": [{"type": "quantum", "target": "x"}, {"type": "tcp", "target": "db:5432"}]}]}
+        """#
+        let config = try Store.decoder.decode(Config.self, from: Data(json.utf8))
+        #expect(config.sources.count == 1)
+        #expect(config.sources[0].url == "https://b.example.com" && config.sources[0].auth == .none && config.sources[0].notify == .all)
+        #expect(config.sources[0].probes.count == 1, "an unknown probe type is skipped")
+        #expect(config.notifyMinimum == .none && config.sound == .critical)
+        let encoded = try JSONSerialization.jsonObject(with: Store.encoder.encode(Config())) as? [String: Any]
+        #expect(encoded?["version"] as? Int == Config.currentVersion, "config.json records its format")
+        let snap = try JSONSerialization.jsonObject(with: Store.encoder.encode(Snapshot())) as? [String: Any]
+        #expect(snap?["version"] as? Int == Snapshot.currentVersion, "snapshot.json records its format")
+        let old = try Store.decoder.decode(Snapshot.self, from: Data(#"{"refreshSeconds": 60, "sources": [{"id": "6F9619FF-8B86-D011-B42D-00C04FC964FF", "kind": "futurekind"}, {"name": "no id"}]}"#.utf8))
+        #expect(old.refreshSeconds == 60 && old.sources.count == 1, "older snapshot loads, a bad entry is skipped")
+    }
+
+    @Test("Only one app holds the instance lock (#42)") func instanceLock() throws {
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("velto.lock")
+        var first = InstanceLock.acquire(at: url)
+        #expect(first != nil)
+        #expect(InstanceLock.acquire(at: url) == nil, "second acquire fails")
+        first = nil
+        #expect(InstanceLock.acquire(at: url) != nil, "released lock can be taken again")
+    }
+}

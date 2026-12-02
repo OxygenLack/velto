@@ -207,7 +207,9 @@ public enum ClaudeSettings {
 
     /// A missing file is empty settings; an unreadable one is an error, so Velto never overwrites it.
     public static func load(_ url: URL = settingsURL) throws -> [String: Any] {
-        guard let data = try? Data(contentsOf: url) else { return [:] }
+        let data: Data
+        do { data = try Data(contentsOf: url) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return [:] }
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw Failure.invalidJSON }
         return object
     }

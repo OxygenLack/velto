@@ -152,3 +152,69 @@ import Testing
         #expect(tiny.refreshSeconds == 5, "at least 5 seconds")
     }
 }
+
+extension CoreTests {
+    @Test("Huge and non-finite values format without trapping (#45)") func hugeValues() {
+        for unit in PinnedQuery.Unit.allCases {
+            for value in [1e19, -1e19, 9.3e33, .infinity, -.infinity, .nan] {
+                #expect(!unit.format(value).isEmpty, "\(unit) \(value)")
+            }
+        }
+        #expect(PinnedQuery.Unit.none.format(1e19) == "1e+19")
+        #expect(PinnedQuery.Unit.days.format(1) == "1 day" && PinnedQuery.Unit.days.format(23.7) == "23 days", "normal values unchanged")
+        #expect(PinnedQuery.Unit.none.format(1234) == "1234" && PinnedQuery.Unit.bytes.format(512) == "512 B")
+        #expect(Format.duration(1e30) == Format.duration(.infinity) && !Format.duration(.nan).isEmpty, "durations clamp")
+    }
+
+    @Test("Paused source with a cached breach renders (#8)") func pausedBreach() {
+        var paused = SourceSnapshot(source: prod, lastAttempt: now.addingTimeInterval(-10), lastSuccess: now.addingTimeInterval(-10),
+                                    checks: [Check(id: "q", name: "Lowest disk free", display: "3 %", state: .crit)])
+        paused.pausedReason = "VPN required"
+        let text = Render.alerts(snapshot([paused, ok(lab)]), style: Render.Style(color: false), now: now)
+        #expect(text.contains("paused · VPN required"))
+        #expect(!text.contains("Lowest disk free"), "a paused source's cached breach is not listed")
+    }
+
+    @Test("Shell.execute returns when a background child holds the pipes (#7)") func shellBackgroundChild() async throws {
+        let start = Date()
+        let output = try await Shell.execute(["/bin/sh", "-c", "sleep 30 & echo hi"], loginShell: false, timeout: 1)
+        #expect(Date().timeIntervalSince(start) < 4, "returns soon after the timeout")
+        #expect(output.timedOut)
+    }
+
+    @Test("Editor saves only the fields it changed (#4)") func editorMerge() {
+        var current = prod
+        current.enabled = false // turned off from the menu while the editor was open
+        let old = prod
+        var new = prod
+        new.name = "renamed"
+        let merged = current.applying(edit: old, new)
+        #expect(merged.name == "renamed")
+        #expect(merged.enabled == false, "the other writer's change survives")
+    }
+
+    @Test("Only connection fields reset a source's snapshot (#5)") func connectionChange() {
+        var queries = prod
+        queries.queries = [PinnedQuery(name: "a", query: "up")]
+        var renamed = queries
+        renamed.queries[0].name = "b"
+        #expect(!Source.connectionChanged(queries, renamed), "query name")
+        var limit = prod
+        limit.planLimit = MetricSetting(true, warn: 50, crit: 60)
+        #expect(!Source.connectionChanged(prod, limit), "plan limit")
+        var targets = prod
+        targets.watchTargets = true
+        #expect(!Source.connectionChanged(prod, targets), "target health")
+        var moved = prod
+        moved.url = "https://other.example.com"
+        #expect(Source.connectionChanged(prod, moved), "url")
+    }
+
+    @Test("Add Source reuses only an untouched blank source (#48)") func blankSource() {
+        #expect(Source(name: "", kind: .prometheus).isBlank)
+        let probes = Source(name: "", kind: .probes, probes: [Probe(type: .http)])
+        #expect(!probes.isBlank, "a probes source has no URL to fill in")
+        #expect(!Source(name: "", kind: .thisMac).isBlank)
+        #expect(!prod.isBlank)
+    }
+}

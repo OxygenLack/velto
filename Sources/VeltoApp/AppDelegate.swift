@@ -119,9 +119,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         network.onChange = { [weak self] in self?.monitor.networkChanged() }
         network.start()
         monitor.start()
-        if monitor.config.sources.isEmpty || !monitor.importNotes.isEmpty || monitor.configError != nil {
-            let add = monitor.config.sources.isEmpty && monitor.configError == nil
-            showWindow(add ? .sources : .settings, addSource: add)
+        // A first launch shows the Sources page and its suggestions; nothing is added until the user picks.
+        switch LaunchWindow.decide(config: monitor.config, hasImportNotes: !monitor.importNotes.isEmpty,
+                                   hasConfigError: monitor.configError != nil) {
+        case .sources?: showWindow(.sources, addSource: false)
+        case .settings?: showWindow(.settings, addSource: false)
+        case nil: break
         }
     }
 

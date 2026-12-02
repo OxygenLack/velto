@@ -76,7 +76,11 @@ public struct Probe: Codable, Identifiable, Hashable, Sendable {
     public static func hostAndPort(_ value: String, defaultPort: UInt16?) -> (host: String, port: UInt16)? {
         var text = value.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.contains("://"), let url = URL(string: text), let host = url.host {
-            guard let port = url.port.map(UInt16.init) ?? (url.scheme == "https" ? 443 : url.scheme == "http" ? 80 : defaultPort) else { return nil }
+            if let given = url.port {
+                guard let port = UInt16(exactly: given) else { return nil }
+                return (host, port)
+            }
+            guard let port = (url.scheme == "https" ? 443 : url.scheme == "http" ? 80 : defaultPort) else { return nil }
             return (host, port)
         }
         if let slash = text.firstIndex(of: "/") { text = String(text[..<slash]) }

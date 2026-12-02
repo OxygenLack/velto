@@ -71,7 +71,8 @@ final class Monitor: ObservableObject {
         recentEvents = History.load(since: Date().addingTimeInterval(-History.flapWindow))
         savedReminded = Store.loadState().lastReminded
         lastReminded = Reminders.seed(snapshot.sources, now: Date(), keeping: savedReminded)
-        reconcile()
+        // With an unreadable config the sources are unknown: keep the cached snapshot instead of emptying it.
+        if configError == nil { reconcile() }
         schedulePauseEnd()
     }
 
@@ -176,7 +177,7 @@ final class Monitor: ObservableObject {
             guard let outcome = results[previous.id],
                   let requested = polled.first(where: { $0.id == previous.id }),
                   let current = config.sources.first(where: { $0.id == previous.id }),
-                  !connectionChanged(requested, current) else { continue }
+                  !Source.connectionChanged(requested, current) else { continue }
             guard case .checked(let result) = outcome else {
                 if case .paused(let reason) = outcome { snapshot.sources[index].pausedReason = reason }
                 eventBaselines[previous.id] = nil
@@ -385,7 +386,7 @@ final class Monitor: ObservableObject {
         change(&config)
         guard config != old else { return }
         for source in config.sources {
-            if let before = old.sources.first(where: { $0.id == source.id }), connectionChanged(before, source),
+            if let before = old.sources.first(where: { $0.id == source.id }), Source.connectionChanged(before, source),
                let index = snapshot.sources.firstIndex(where: { $0.id == source.id }) {
                 // Alerts from the old URL must not show up as if they came from the new one.
                 snapshot.sources[index] = SourceSnapshot(source: source)
@@ -437,8 +438,10 @@ final class Monitor: ObservableObject {
     }
 
     private func save() {
-        // A broken config is left for the user to fix; saving would replace it with defaults.
-        if configError == nil { try? Store.save(config) }
+        // A broken config is left for the user to fix; saving would replace it with defaults, and the
+        // snapshot with one for no sources.
+        guard configError == nil else { return }
+        try? Store.save(config)
         try? Store.save(snapshot)
     }
 
@@ -450,15 +453,6 @@ final class Monitor: ObservableObject {
             Task { @MainActor in self?.refreshDue() }
         }
         timer?.tolerance = 1
-    }
-
-    private func connectionChanged(_ a: Source, _ b: Source) -> Bool {
-        var a = a, b = b
-        // Name, link, network condition, notification settings and interval don't change where alerts come from.
-        a.name = ""; b.name = ""; a.linkURL = ""; b.linkURL = ""; a.requires = nil; b.requires = nil
-        a.enabled = true; b.enabled = true; a.notify = .all; b.notify = .all
-        a.refreshSeconds = nil; b.refreshSeconds = nil
-        return a != b
     }
 
     /// Creates an Alertmanager silence matching exactly this alert's labels. Checks again on success,

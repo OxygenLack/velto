@@ -1,4 +1,5 @@
 import AppKit
+import VeltoCore
 
 let app = NSApplication.shared
 #if DEBUG
@@ -12,6 +13,15 @@ if let directory = ProcessInfo.processInfo.environment["VELTO_SNAPSHOTS"] {
     app.run()
 }
 #endif
+// One running app per Velto folder: a second copy would write the same config and snapshot. Checked
+// before the app delegate exists, since creating it loads and saves the config.
+let instanceLock = InstanceLock.acquire()
+let otherInstance = NSRunningApplication.runningApplications(withBundleIdentifier: Store.bundleID)
+    .first { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }
+if instanceLock == nil || otherInstance != nil {
+    otherInstance?.activate(options: [])
+    exit(0)
+}
 let delegate = MainActor.assumeIsolated { AppDelegate() }
 app.delegate = delegate
 app.run()

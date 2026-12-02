@@ -213,3 +213,14 @@ import Testing
         #expect(await ClaudeStatusLine.run(stdin: Data("{}".utf8), then: nil, usageURL: usageURL) == "Claude 5h 70% · wk 21%", "no limits: the saved ones")
     }
 }
+
+extension PlanTests {
+    @Test("First launch opens Sources without adding one (#110)") func firstLaunch() {
+        let config = Config()
+        #expect(LaunchWindow.decide(config: config, hasImportNotes: false, hasConfigError: false) == .sources)
+        #expect(config.sources.isEmpty)
+        #expect(LaunchWindow.decide(config: config, hasImportNotes: false, hasConfigError: true) == .settings)
+        #expect(LaunchWindow.decide(config: Config(sources: [prod]), hasImportNotes: false, hasConfigError: false) == nil)
+        #expect(LaunchWindow.decide(config: Config(sources: [prod]), hasImportNotes: true, hasConfigError: false) == .settings)
+    }
+}

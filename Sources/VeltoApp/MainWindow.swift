@@ -32,17 +32,18 @@ final class MainNavigation: ObservableObject {
     func addSource(in monitor: Monitor) {
         pane = .sources
         // Reuse an untouched new source instead of piling up empty ones.
-        if let blank = monitor.config.sources.first(where: { $0.url.isEmpty && $0.name.isEmpty }) {
+        if let blank = monitor.config.sources.first(where: \.isBlank) {
             sourcePath = [blank.id]
             return
         }
         add(Source(name: "", kind: .prometheus), in: monitor)
     }
 
-    /// Adds a prefilled source, such as a suggestion, and opens its editor.
+    /// Adds a prefilled source, such as a suggestion, and opens its editor. A source already added (a
+    /// suggestion clicked twice) is only opened.
     func add(_ source: Source, in monitor: Monitor) {
         pane = .sources
-        monitor.update { $0.sources.append(source) }
+        monitor.update { $0.add(source) }
         sourcePath = [source.id]
     }
 }

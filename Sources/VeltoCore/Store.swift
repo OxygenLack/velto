@@ -22,11 +22,14 @@ public enum Store {
     public static var claudeStatusLineURL: URL { directory.appendingPathComponent("claude-statusline.json") }
     /// A copy of `~/.claude/settings.json` from before Velto first changed it.
     public static var claudeSettingsBackupURL: URL { directory.appendingPathComponent("claude-settings.backup.json") }
+    /// Held by the running app so a second copy quits instead of writing the same files.
+    public static var lockURL: URL { directory.appendingPathComponent("velto.lock") }
     public static var pulseConfigURL: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/pulse/config.toml") }
 
-    public static func loadConfig() throws -> Config? {
-        guard let data = try? Data(contentsOf: configURL) else { return nil }
-        return try decoder.decode(Config.self, from: data)
+    /// Nil only when there is no config file. A file that exists but can't be read or decoded throws,
+    /// so the app never mistakes it for a first launch and overwrites it.
+    public static func loadConfig(_ url: URL = configURL) throws -> Config? {
+        try read(Config.self, from: url)
     }
 
     public static func save(_ config: Config) throws { try write(config, to: configURL) }
@@ -88,6 +91,40 @@ public enum Store {
         decoder.dateDecodingStrategy = .iso8601
         return decoder
     }()
+}
+
+/// An exclusive `flock` on a file: one running app per Velto folder. The lock is released when this is
+/// released or the process exits, even after a crash.
+public final class InstanceLock {
+    private let descriptor: Int32
+
+    private init(descriptor: Int32) { self.descriptor = descriptor }
+
+    /// Nil when another holder has the lock, or the file can't be opened.
+    public static func acquire(at url: URL = Store.lockURL) -> InstanceLock? {
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
+                                                 attributes: [.posixPermissions: 0o700])
+        let fd = open(url.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return nil }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { close(fd); return nil }
+        return InstanceLock(descriptor: fd)
+    }
+
+    deinit {
+        flock(descriptor, LOCK_UN)
+        close(descriptor)
+    }
+}
+
+/// Which window the app opens at launch. Never adds a source: a first launch shows the Sources page
+/// with its suggestions, and a source is only created when the user picks one.
+public enum LaunchWindow: Equatable, Sendable {
+    case sources, settings
+
+    public static func decide(config: Config, hasImportNotes: Bool, hasConfigError: Bool) -> LaunchWindow? {
+        if hasConfigError || hasImportNotes { return .settings }
+        return config.sources.isEmpty ? .sources : nil
+    }
 }
 
 /// One-time move from Pulse's `~/.config/pulse/config.toml`. Only the flat subset Pulse writes is read:

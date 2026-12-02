@@ -77,8 +77,8 @@ public struct PinnedQuery: Codable, Identifiable, Hashable, Sendable {
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
         query = try c.decodeIfPresent(String.self, forKey: .query) ?? ""
-        unit = try c.decodeIfPresent(Unit.self, forKey: .unit) ?? .none
-        direction = try c.decodeIfPresent(Direction.self, forKey: .direction) ?? .above
+        unit = c.lenient(Unit.self, forKey: .unit) ?? .none
+        direction = c.lenient(Direction.self, forKey: .direction) ?? .above
         warn = try c.decodeIfPresent(Double.self, forKey: .warn)
         crit = try c.decodeIfPresent(Double.self, forKey: .crit)
     }
@@ -129,10 +129,10 @@ extension PinnedQuery.Unit {
         case .none: return Self.number(value)
         case .percent: return Self.number(value) + " %"
         case .days:
-            let days = Int(value.rounded(.down))
-            return days == 1 ? "1 day" : "\(days) days"
+            let days = Self.whole(value.rounded(.down))
+            return days == "1" ? "1 day" : "\(days) days"
         case .seconds:
-            if abs(value) < 1 { return "\(Int((value * 1000).rounded())) ms" }
+            if abs(value) < 1 { return "\(Self.whole(value * 1000)) ms" }
             if abs(value) < 60 { return Self.number(value) + " s" }
             return Format.duration(value)
         case .bytes:
@@ -140,13 +140,20 @@ extension PinnedQuery.Unit {
             var index = 0
             let names = ["B", "KB", "MB", "GB", "TB", "PB"]
             while abs(scaled) >= 1000, index < names.count - 1 { scaled /= 1000; index += 1 }
-            return (index == 0 ? "\(Int(scaled))" : Self.number(scaled, digits: 1)) + " " + names[index]
+            return (index == 0 ? Self.whole(scaled) : Self.number(scaled, digits: 1)) + " " + names[index]
         }
+    }
+
+    /// A rounded whole number. Values a server sends can be NaN, infinite or beyond Int's range, where
+    /// `Int(_:)` would trap: those come back in scientific notation instead.
+    static func whole(_ value: Double) -> String {
+        guard value.isFinite, abs(value) < 9e18 else { return String(format: "%.3g", value) }
+        return String(Int(value.rounded()))
     }
 
     /// Up to `digits` decimals, trailing zeros dropped; large values as whole numbers.
     static func number(_ value: Double, digits: Int = 2) -> String {
-        if abs(value) >= 100 { return String(Int(value.rounded())) }
+        if !(abs(value) < 100) { return whole(value) }
         var text = String(format: "%.\(abs(value) >= 10 ? min(digits, 1) : digits)f", value)
         if text.contains(".") {
             while text.hasSuffix("0") { text.removeLast() }

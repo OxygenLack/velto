@@ -7,6 +7,9 @@ import VeltoCore
 struct SourceEditor: View {
     @ObservedObject var monitor: Monitor
     @State var source: Source
+    /// The editor's value as last saved or read: what an edit is compared with, so only the fields the
+    /// user changed are written back.
+    @State private var saved: Source?
     @State private var secret = ""
     @State private var testResult: TestResult?
     @State private var testing = false
@@ -259,6 +262,7 @@ struct SourceEditor: View {
             }
         }
         .onAppear {
+            saved = source
             secret = Secrets.read(source.id) ?? ""
             if source.name.isEmpty && source.url.isEmpty { nameFocused = true }
         }
@@ -270,8 +274,24 @@ struct SourceEditor: View {
         .onChange(of: urlFocused) { focused in if !focused { normalizeURL() } }
         .onChange(of: source) { new in
             testResult = nil
+            let old = saved ?? new
+            saved = new
             monitor.update { config in
-                if let index = config.sources.firstIndex(where: { $0.id == new.id }) { config.sources[index] = new }
+                if let index = config.sources.firstIndex(where: { $0.id == new.id }) {
+                    config.sources[index] = config.sources[index].applying(edit: old, new)
+                }
+            }
+        }
+        // Another writer (the menu, the CLI) changed this source: show its version.
+        .onChange(of: monitor.config.sources.first { $0.id == source.id }) { current in
+            guard let current, current != source else { return }
+            saved = current
+            source = current
+        }
+        .onDisappear {
+            // "Other Source…" left untouched: don't keep an empty source around.
+            if let current = monitor.config.sources.first(where: { $0.id == source.id }), current.isBlank {
+                monitor.update { $0.sources.removeAll { $0.id == current.id } }
             }
         }
         .onChange(of: secret) { value in

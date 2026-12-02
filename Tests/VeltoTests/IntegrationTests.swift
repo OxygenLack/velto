@@ -412,3 +412,14 @@ extension IntegrationTests {
         }
     }
 }
+
+extension IntegrationTests {
+    @Test("Adding a source twice keeps one (#94)") func addTwice() {
+        var config = Config()
+        let suggestion = Source(name: "Docker", kind: .docker)
+        let first = config.add(suggestion)
+        let second = config.add(suggestion)
+        #expect(first && !second, "same id")
+        #expect(config.sources.count == 1)
+    }
+}

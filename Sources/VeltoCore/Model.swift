@@ -88,24 +88,25 @@ public struct Source: Codable, Identifiable, Hashable, Sendable {
         let d = Source()
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? d.name
+        // An unknown kind throws, so a source from a newer Velto is skipped rather than turned into Prometheus.
         kind = try c.decodeIfPresent(SourceKind.self, forKey: .kind) ?? d.kind
         url = try c.decodeIfPresent(String.self, forKey: .url) ?? d.url
         orgID = try c.decodeIfPresent(String.self, forKey: .orgID) ?? d.orgID
-        auth = try c.decodeIfPresent(AuthMethod.self, forKey: .auth) ?? d.auth
+        auth = c.lenient(AuthMethod.self, forKey: .auth) ?? d.auth
         username = try c.decodeIfPresent(String.self, forKey: .username) ?? d.username
         tokenCommand = try c.decodeIfPresent(String.self, forKey: .tokenCommand) ?? d.tokenCommand
         skipTLSVerify = try c.decodeIfPresent(Bool.self, forKey: .skipTLSVerify) ?? d.skipTLSVerify
         linkURL = try c.decodeIfPresent(String.self, forKey: .linkURL) ?? d.linkURL
-        requires = try c.decodeIfPresent(NetworkCondition.self, forKey: .requires)
-        queries = try c.decodeIfPresent([PinnedQuery].self, forKey: .queries) ?? []
+        requires = c.lenient(NetworkCondition.self, forKey: .requires)
+        queries = c.lossy(PinnedQuery.self, forKey: .queries) ?? []
         watchTargets = try c.decodeIfPresent(Bool.self, forKey: .watchTargets) ?? false
-        probes = try c.decodeIfPresent([Probe].self, forKey: .probes) ?? []
-        thisMac = try c.decodeIfPresent(ThisMacSettings.self, forKey: .thisMac) ?? ThisMacSettings()
+        probes = c.lossy(Probe.self, forKey: .probes) ?? []
+        thisMac = c.lenient(ThisMacSettings.self, forKey: .thisMac) ?? ThisMacSettings()
         dockerContext = try c.decodeIfPresent(String.self, forKey: .dockerContext) ?? ""
-        repos = try c.decodeIfPresent([String].self, forKey: .repos) ?? []
+        repos = c.lossy(String.self, forKey: .repos) ?? []
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
-        notify = try c.decodeIfPresent(NotifyLevel.self, forKey: .notify) ?? .all
-        planLimit = try c.decodeIfPresent(MetricSetting.self, forKey: .planLimit) ?? PlanUsage.defaultLimit
+        notify = c.lenient(NotifyLevel.self, forKey: .notify) ?? .all
+        planLimit = c.lenient(MetricSetting.self, forKey: .planLimit) ?? PlanUsage.defaultLimit
         refreshSeconds = try c.decodeIfPresent(Int.self, forKey: .refreshSeconds).map { max(5, $0) }
     }
 
@@ -188,11 +189,14 @@ public enum NetworkCondition: Codable, Hashable, Sendable {
 }
 
 public struct Config: Codable, Equatable, Sendable {
+    /// Written to config.json so a later Velto can tell which format it reads.
+    public static let currentVersion = 1
     public static let refreshChoices = [15, 30, 60, 120, 300]
     /// A source may also be checked rarely: CI and status pages rarely need more than every 15 minutes.
     public static let sourceRefreshChoices = [15, 30, 60, 120, 300, 900, 1800, 3600]
     /// How often the monitor looks for sources that are due.
     public static let schedulerTick: TimeInterval = 5
+    public var version = Config.currentVersion
     public var refreshSeconds: Int
     public var sources: [Source]
     public var notifyResolved: Bool
@@ -228,16 +232,18 @@ public struct Config: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        // Lenient throughout: a value or source this version doesn't know is skipped, never the whole config.
+        version = c.lenient(Int.self, forKey: .version) ?? Config.currentVersion
         refreshSeconds = max(5, try c.decodeIfPresent(Int.self, forKey: .refreshSeconds) ?? 30)
-        sources = try c.decodeIfPresent([Source].self, forKey: .sources) ?? []
+        sources = c.lossy(Source.self, forKey: .sources) ?? []
         notifyResolved = try c.decodeIfPresent(Bool.self, forKey: .notifyResolved) ?? false
-        mutes = try c.decodeIfPresent([Mute].self, forKey: .mutes) ?? []
-        quietHours = try c.decodeIfPresent(QuietHours.self, forKey: .quietHours)
-        notifyMinimum = try c.decodeIfPresent(Severity.self, forKey: .notifyMinimum) ?? .none
+        mutes = c.lossy(Mute.self, forKey: .mutes) ?? []
+        quietHours = c.lenient(QuietHours.self, forKey: .quietHours)
+        notifyMinimum = c.lenient(Severity.self, forKey: .notifyMinimum) ?? .none
         notificationsPausedUntil = try c.decodeIfPresent(Date.self, forKey: .notificationsPausedUntil)
         notifyOffline = try c.decodeIfPresent(Bool.self, forKey: .notifyOffline) ?? false
         remindMinutes = try c.decodeIfPresent(Int.self, forKey: .remindMinutes).map { max(5, $0) }
-        sound = try c.decodeIfPresent(NotifySound.self, forKey: .sound) ?? .critical
+        sound = c.lenient(NotifySound.self, forKey: .sound) ?? .critical
     }
 }
 
@@ -407,7 +413,7 @@ public struct Alert: Codable, Hashable, Identifiable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? "Unnamed alert"
-        severity = try c.decodeIfPresent(Severity.self, forKey: .severity) ?? .none
+        severity = c.lenient(Severity.self, forKey: .severity) ?? .none
         severityLabel = try c.decodeIfPresent(String.self, forKey: .severityLabel)
         target = try c.decodeIfPresent(String.self, forKey: .target)
         summary = try c.decodeIfPresent(String.self, forKey: .summary)
@@ -490,14 +496,14 @@ public struct SourceSnapshot: Codable, Identifiable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
-        kind = try c.decodeIfPresent(SourceKind.self, forKey: .kind) ?? .prometheus
-        alerts = try c.decodeIfPresent([Alert].self, forKey: .alerts) ?? []
+        kind = c.lenient(SourceKind.self, forKey: .kind) ?? .prometheus
+        alerts = c.lossy(Alert.self, forKey: .alerts) ?? []
         error = try c.decodeIfPresent(String.self, forKey: .error)
         lastAttempt = try c.decodeIfPresent(Date.self, forKey: .lastAttempt)
         lastSuccess = try c.decodeIfPresent(Date.self, forKey: .lastSuccess)
-        resolved = try c.decodeIfPresent([ResolvedAlert].self, forKey: .resolved) ?? []
+        resolved = c.lossy(ResolvedAlert.self, forKey: .resolved) ?? []
         pausedReason = try c.decodeIfPresent(String.self, forKey: .pausedReason)
-        checks = try c.decodeIfPresent([Check].self, forKey: .checks) ?? []
+        checks = c.lossy(Check.self, forKey: .checks) ?? []
     }
 
     public var isPaused: Bool { pausedReason != nil }
@@ -529,6 +535,9 @@ public struct ResolvedAlert: Codable, Hashable, Identifiable, Sendable {
 
 /// What the app writes after every check and every integration reads: the CLI, xbar, Starship, Waybar.
 public struct Snapshot: Codable, Equatable, Sendable {
+    /// Written to snapshot.json so readers can tell which format they read.
+    public static let currentVersion = 1
+    public var version = Snapshot.currentVersion
     public var checkedAt: Date?
     public var refreshSeconds: Int
     public var sources: [SourceSnapshot]
@@ -537,9 +546,50 @@ public struct Snapshot: Codable, Equatable, Sendable {
         self.checkedAt = checkedAt; self.refreshSeconds = refreshSeconds; self.sources = sources
     }
 
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = c.lenient(Int.self, forKey: .version) ?? Snapshot.currentVersion
+        checkedAt = c.lenient(Date.self, forKey: .checkedAt)
+        refreshSeconds = c.lenient(Int.self, forKey: .refreshSeconds) ?? 30
+        sources = c.lossy(SourceSnapshot.self, forKey: .sources) ?? []
+    }
+
     /// Three missed checks, or 2 minutes for fast intervals: one slow poll is not "stale".
     public var staleAfter: TimeInterval { TimeInterval(max(refreshSeconds * 3, 120)) }
 
     public var alerts: [Alert] { sources.flatMap(\.alerts) }
     public func firing(now: Date = Date()) -> [Alert] { sources.flatMap { $0.firing(now: now) } }
+}
+
+// MARK: Lenient decoding
+
+/// An array that keeps the elements it can decode and skips the rest: one entry from a newer Velto, or a
+/// hand edit gone wrong, must not empty the whole list.
+struct LossyArray<Element: Decodable>: Decodable {
+    var elements: [Element] = []
+
+    init(from decoder: Decoder) throws {
+        var c = try decoder.unkeyedContainer()
+        while !c.isAtEnd {
+            if let element = try? c.decode(Element.self) { elements.append(element); continue }
+            // Step past the bad element; stop if even that fails, so a broken array can't loop.
+            guard (try? c.decode(Skipped.self)) != nil else { break }
+        }
+    }
+
+    private struct Skipped: Decodable {
+        init(from decoder: Decoder) throws {}
+    }
+}
+
+extension KeyedDecodingContainer {
+    /// The value, or nil when it is missing or not understood (an enum case from a newer version).
+    func lenient<T: Decodable>(_ type: T.Type, forKey key: Key) -> T? {
+        (try? decodeIfPresent(type, forKey: key)) ?? nil
+    }
+
+    /// The elements that decode; nil when the key is missing or holds no array.
+    func lossy<T: Decodable>(_ type: T.Type, forKey key: Key) -> [T]? {
+        lenient(LossyArray<T>.self, forKey: key)?.elements
+    }
 }

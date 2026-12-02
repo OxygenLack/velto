@@ -63,9 +63,9 @@ public enum Shell {
                     }
                 }
                 let timer = DispatchWorkItem {
-                    guard process.isRunning else { return }
-                    process.terminate()
-                    // A child the command started can hold the pipes open after it is killed: stop waiting for them.
+                    if process.isRunning { process.terminate() }
+                    // A child the command started can hold the pipes open after the command exits or is killed:
+                    // stop waiting for them.
                     DispatchQueue.global().asyncAfter(deadline: .now() + 1) {
                         if once.claim() { continuation.resume(returning: Output(status: -1, stdout: "", stderr: "", timedOut: true)) }
                     }

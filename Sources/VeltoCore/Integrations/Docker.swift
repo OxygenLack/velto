@@ -47,10 +47,12 @@ public struct Docker: Integration {
     static let notFound = "docker not found · install Docker or OrbStack"
 
     /// Runs docker in the login shell (for DOCKER_HOST and friends) and names the usual failures.
-    /// All of stderr is searched: a login shell may print its own noise before docker's message.
+    /// All of stderr is searched: a login shell may print its own noise before docker's message. A zero
+    /// exit is success whatever stderr says, since that noise can contain "command not found" for other tools.
     static func run(_ arguments: [String], timeout: TimeInterval) async throws -> String {
         let output = try await Shell.execute(arguments, loginShell: true, timeout: timeout)
         if output.timedOut { throw FetchError.unavailable("docker timed out after \(Int(timeout))s") }
+        if output.status == 0 { return output.stdout }
         if output.status == 127 || output.stderr.contains("command not found") { throw FetchError.notInstalled(notFound) }
         if output.stderr.contains("Cannot connect to the Docker daemon") || output.stderr.contains("Is the docker daemon running")
             || output.stderr.contains("docker daemon is not running")
@@ -58,11 +60,8 @@ public struct Docker: Integration {
             || output.stderr.contains("failed to connect to the docker API") {
             throw FetchError.unavailable("Docker isn't running")
         }
-        guard output.status == 0 else {
-            let detail = output.stderr.split(whereSeparator: \.isNewline).last.map { ": " + $0.prefix(120) } ?? ""
-            throw FetchError.unavailable("docker failed (exit \(output.status))\(detail)")
-        }
-        return output.stdout
+        let detail = output.stderr.split(whereSeparator: \.isNewline).last.map { ": " + $0.prefix(120) } ?? ""
+        throw FetchError.unavailable("docker failed (exit \(output.status))\(detail)")
     }
 
     // MARK: Finding the CLI

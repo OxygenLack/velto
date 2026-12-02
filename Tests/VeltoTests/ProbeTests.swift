@@ -85,4 +85,14 @@ extension ProbeTests {
         #expect(Probe.hostAndPort("https://h:8443", defaultPort: nil)?.port == 8443)
         #expect(Probe.hostAndPort("https://h", defaultPort: nil)?.port == 443)
     }
+
+    @Test("Exit status decides before \"command not found\" on stderr (#12)") func commandNotFoundNoise() async throws {
+        let noisy = "echo 'zprofile:4: command not found: pyenv' >&2; echo ok"
+        #expect(try await Shell.run(["/bin/sh", "-c", noisy], loginShell: false) == "ok", "status 0 with startup noise succeeds")
+        #expect(try await Docker.run(["/bin/sh", "-c", "\"\(noisy)\""], timeout: 10) == "ok", "docker with startup noise succeeds")
+        do { _ = try await Shell.run(["/bin/sh", "-c", "exit 127"], loginShell: false); Issue.record("status 127 must fail") }
+        catch { #expect(error as? FetchError == .notInstalled("sh not found"), "status 127 is not installed: \(error)") }
+        do { _ = try await Docker.run(["/bin/sh", "-c", "'exit 127'"], timeout: 10); Issue.record("status 127 must fail") }
+        catch { #expect(error as? FetchError == .notInstalled(Docker.notFound), "docker status 127 is not installed: \(error)") }
+    }
 }

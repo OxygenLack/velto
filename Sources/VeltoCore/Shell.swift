@@ -21,11 +21,10 @@ public enum Shell {
         let name = commandName(arguments)
         let output = try await execute(arguments, loginShell: loginShell, timeout: timeout)
         if output.timedOut { throw FetchError.unavailable("\(name) timed out after \(Int(timeout))s") }
+        // Exit status first: a login shell's startup files can print "command not found" for other tools.
+        if output.status == 0 { return output.stdout }
         if output.status == 127 || output.stderr.contains("command not found") { throw FetchError.notInstalled("\(name) not found") }
-        guard output.status == 0 else {
-            throw FetchError.unavailable("\(name) failed (exit \(output.status))" + (output.firstErrorLine.map { ": " + $0 } ?? ""))
-        }
-        return output.stdout
+        throw FetchError.unavailable("\(name) failed (exit \(output.status))" + (output.firstErrorLine.map { ": " + $0 } ?? ""))
     }
 
     /// Runs and reports everything; throws only when the process can't start. Login shell: `zsh -lc` with

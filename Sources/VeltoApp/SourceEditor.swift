@@ -216,7 +216,24 @@ struct SourceEditor: View {
                 }
             }
 
-            GlassSection(title: "Notifications", footer: "Only changes what notifies. The menu, counts and status lines always show everything.") {
+            GlassSection(title: "Menu bar", footer: "What this source adds to the menu bar count, velto status and status lines. The menu always lists everything.") {
+                GlassRow(label: "Count in menu bar") {
+                    Toggle("", isOn: $source.countInMenuBar).toggleStyle(.switch).labelsHidden()
+                }
+                GlassRow(label: "Count only", detail: "Alerts without a severity always count") {
+                    Picker("", selection: $source.menuBarMinSeverity) {
+                        Text("All alerts").tag(Severity?.none)
+                        Text("Info and worse").tag(Severity?.some(.info))
+                        Text("Warning and critical").tag(Severity?.some(.warning))
+                        Text("Critical only").tag(Severity?.some(.critical))
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                    .disabled(!source.countInMenuBar)
+                }
+            }
+
+            GlassSection(title: "Notifications", footer: "Only changes what notifies. The menu and counts are not affected.") {
                 GlassRow(label: "Notify for") {
                     Picker("", selection: $source.notify) {
                         ForEach(NotifyLevel.allCases, id: \.self) { Text($0.label).tag($0) }

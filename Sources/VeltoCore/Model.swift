@@ -61,6 +61,10 @@ public struct Source: Codable, Identifiable, Hashable, Sendable {
     public var refreshSeconds: Int?
     /// Shell command a `.command` source runs; its output is a count or a list of items.
     public var command: String
+    /// Off leaves this source out of the menu bar count and every status line; the menu still lists it.
+    public var countInMenuBar: Bool
+    /// Only alerts and breached checks at this severity or worse count toward the menu bar. Nil counts all.
+    public var menuBarMinSeverity: Severity?
 
     public init(id: UUID = UUID(), name: String = "", kind: SourceKind = .prometheus, url: String = "",
                 orgID: String = "", auth: AuthMethod = .none, username: String = "", tokenCommand: String = "",
@@ -68,7 +72,8 @@ public struct Source: Codable, Identifiable, Hashable, Sendable {
                 queries: [PinnedQuery] = [], watchTargets: Bool = false, probes: [Probe] = [],
                 thisMac: ThisMacSettings = ThisMacSettings(), dockerContext: String = "",
                 repos: [String] = [], enabled: Bool = true, notify: NotifyLevel = .all,
-                planLimit: MetricSetting = PlanUsage.defaultLimit, refreshSeconds: Int? = nil, command: String = "") {
+                planLimit: MetricSetting = PlanUsage.defaultLimit, refreshSeconds: Int? = nil, command: String = "",
+                countInMenuBar: Bool = true, menuBarMinSeverity: Severity? = nil) {
         self.id = id; self.name = name; self.kind = kind; self.url = url; self.orgID = orgID; self.auth = auth
         self.username = username; self.tokenCommand = tokenCommand; self.skipTLSVerify = skipTLSVerify; self.linkURL = linkURL
         self.requires = requires
@@ -83,6 +88,8 @@ public struct Source: Codable, Identifiable, Hashable, Sendable {
         self.planLimit = planLimit
         self.refreshSeconds = refreshSeconds
         self.command = command
+        self.countInMenuBar = countInMenuBar
+        self.menuBarMinSeverity = menuBarMinSeverity
     }
 
     // Every field but id is optional on disk, so a hand-edited or older config still loads.
@@ -112,6 +119,8 @@ public struct Source: Codable, Identifiable, Hashable, Sendable {
         planLimit = c.lenient(MetricSetting.self, forKey: .planLimit) ?? PlanUsage.defaultLimit
         refreshSeconds = try c.decodeIfPresent(Int.self, forKey: .refreshSeconds).map { max(5, $0) }
         command = try c.decodeIfPresent(String.self, forKey: .command) ?? ""
+        countInMenuBar = try c.decodeIfPresent(Bool.self, forKey: .countInMenuBar) ?? true
+        menuBarMinSeverity = c.lenient(Severity.self, forKey: .menuBarMinSeverity)
     }
 
     public var displayName: String { name.isEmpty ? (URL(string: url)?.host ?? (kind.needsURL ? "Untitled" : kind.label)) : name }
@@ -527,12 +536,16 @@ public struct SourceSnapshot: Codable, Identifiable, Equatable, Sendable {
     public var checks: [Check]
     /// A total the source reported beside its items, e.g. a paged ticket count. Kept on a failed check.
     public var count: Int?
+    /// Copied from the source, so readers of the snapshot alone (the CLI, status lines) count the same way.
+    public var countInMenuBar: Bool
+    public var menuBarMinSeverity: Severity?
 
     public init(source: Source, alerts: [Alert] = [], error: String? = nil, lastAttempt: Date? = nil, lastSuccess: Date? = nil,
                 resolved: [ResolvedAlert] = [], checks: [Check] = [], count: Int? = nil) {
         id = source.id; name = source.displayName; kind = source.kind
         self.alerts = alerts; self.error = error; self.lastAttempt = lastAttempt; self.lastSuccess = lastSuccess
         self.resolved = resolved; self.checks = checks; self.count = count
+        countInMenuBar = source.countInMenuBar; menuBarMinSeverity = source.menuBarMinSeverity
     }
 
     public init(from decoder: Decoder) throws {
@@ -548,6 +561,8 @@ public struct SourceSnapshot: Codable, Identifiable, Equatable, Sendable {
         pausedReason = try c.decodeIfPresent(String.self, forKey: .pausedReason)
         checks = c.lossy(Check.self, forKey: .checks) ?? []
         count = c.lenient(Int.self, forKey: .count)
+        countInMenuBar = try c.decodeIfPresent(Bool.self, forKey: .countInMenuBar) ?? true
+        menuBarMinSeverity = c.lenient(Severity.self, forKey: .menuBarMinSeverity)
     }
 
     public var isPaused: Bool { pausedReason != nil }
@@ -571,6 +586,27 @@ public struct SourceSnapshot: Codable, Identifiable, Equatable, Sendable {
     public func worst(now: Date = Date()) -> Severity {
         (firing(now: now).map(\.severity) + breaches.map(\.state.severity)).min() ?? .none
     }
+
+    /// Whether something at this severity counts toward the menu bar. Like the notification minimum, an
+    /// alert without a severity always counts: unknown is worth a look.
+    func meetsMenuBarMinimum(_ severity: Severity) -> Bool {
+        guard let minimum = menuBarMinSeverity, minimum != .none, severity != .none else { return true }
+        return severity <= minimum
+    }
+
+    /// The firing alerts that count toward the menu bar and status lines: none when the source is left out,
+    /// else those at its minimum severity or worse.
+    public func countedAlerts(now: Date = Date()) -> [Alert] {
+        countInMenuBar ? firing(now: now).filter { meetsMenuBarMinimum($0.severity) } : []
+    }
+
+    /// The breached checks that count toward the menu bar, by the same rules.
+    public var countedBreaches: [Check] {
+        countInMenuBar ? breaches.filter { meetsMenuBarMinimum($0.state.severity) } : []
+    }
+
+    /// Unlisted items carry no severity, so they count whenever the source does.
+    public var countedUnlisted: Int { countInMenuBar ? unlisted : 0 }
 }
 
 public struct ResolvedAlert: Codable, Hashable, Identifiable, Sendable {

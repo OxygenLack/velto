@@ -31,7 +31,7 @@ See how many alerts are firing across your sources, from Prometheus, Grafana, Lo
 
 **Find the alert you need.** Search by alert name, target or label, filter by severity, and group alerts that share a name. Open the linked runbook or dashboard when the alert supplies one.
 
-**Control what interrupts you.** Snooze an alert locally or silence it upstream on Alertmanager and Grafana Alerting. Quiet hours pause notifications while counts stay current.
+**Control what interrupts you.** Snooze an alert locally or silence it upstream on Alertmanager and Grafana Alerting. Quiet hours pause notifications while counts stay current. Leave a noisy source out of the menu bar count, or count only its critical alerts.
 
 **Route alerts to your workflows.** Match firing and resolved alerts, preview the payload, and send CloudEvents to an HTTPS webhook. Start in Dry Run and choose manual approval or automatic delivery when ready. [Routing setup](docs/USAGE.md#route-alerts-to-webhooks)
 

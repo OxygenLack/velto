@@ -373,6 +373,8 @@ final class Monitor: ObservableObject {
             guard var existing = snapshot.sources.first(where: { $0.id == source.id }) else { return SourceSnapshot(source: source) }
             existing.name = source.displayName
             existing.kind = source.kind
+            existing.countInMenuBar = source.countInMenuBar
+            existing.menuBarMinSeverity = source.menuBarMinSeverity
             return existing
         }
         save()

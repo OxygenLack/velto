@@ -350,6 +350,8 @@ func sourceShow() {
     if !source.linkURL.isEmpty { rows.append(("link", source.linkURL)) }
     if let requires = source.requires { rows.append(("only when", requires.command.map { "\($0) exits 0 · \(requires.pausedReason)" } ?? requires.pausedReason)) }
     rows.append(("notify", source.notify.label))
+    if !source.countInMenuBar { rows.append(("menu bar", "not counted")) }
+    else if let minimum = source.menuBarMinSeverity, minimum != .none { rows.append(("menu bar", "counts \(minimum.rawValue) and worse")) }
     if !source.dockerContext.isEmpty { rows.append(("context", source.dockerContext)) }
     if !source.command.isEmpty { rows.append(("command", source.command)) }
     for repo in source.repos { rows.append(("repo", repo)) }
@@ -423,6 +425,14 @@ func applySourceOptions(_ source: inout Source) {
     if let notify = option("--notify") {
         guard let level = NotifyLevel(rawValue: notify.lowercased()) else { fail("--notify takes all, critical or off") }
         source.notify = level
+    }
+    if let value = option("--count-in-menu-bar") { source.countInMenuBar = onOff(value, "--count-in-menu-bar") }
+    if let value = option("--min-severity") {
+        switch value.lowercased() {
+        case "all": source.menuBarMinSeverity = nil
+        case "info", "warning", "critical": source.menuBarMinSeverity = Severity(rawValue: value.lowercased())
+        default: fail("--min-severity takes all, info, warning or critical")
+        }
     }
     if let context = option("--context") { source.dockerContext = context }
     if let command = option("--command") { source.command = command }
@@ -653,6 +663,8 @@ Options:
   --auth none|bearer|command|basic|api-key  --username USER  --token-command CMD
   --secret-stdin                         also store a secret read from stdin
   --skip-tls on|off  --requires vpn|HOST|command:CMD|none  --interval default|15s|5m|1h  --notify all|critical|off
+  --count-in-menu-bar on|off             off leaves it out of the menu bar count and status lines
+  --min-severity all|info|warning|critical   only this severity or worse counts in the menu bar
   --context NAME                         Docker context
   --command CMD                          what a command source runs: prints a number or JSON items
   --repo OWNER/REPO[@BRANCH]  --remove-repo OWNER/REPO       CI sources

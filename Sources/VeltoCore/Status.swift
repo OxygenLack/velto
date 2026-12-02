@@ -29,7 +29,8 @@ public struct Status: Equatable, Sendable {
     public let offline: Int
     public let checkedAt: Date?
     public let worst: Severity
-    /// Firing but snoozed locally: shown dimmed, left out of `firing` and `worst`.
+    /// Firing but snoozed locally: shown dimmed, left out of `firing` and `worst`. Sources left out of the
+    /// menu bar count, and alerts below a source's minimum severity, are left out of `firing` and `worst` too.
     public let snoozed: Int
     /// Sources whose network condition is unmet. Neither offline nor healthy.
     public let paused: Int
@@ -41,11 +42,12 @@ public struct Status: Equatable, Sendable {
     /// Never reports "0 firing" while a source is unverified: a failed or stale check wins over a calm count.
     public init(snapshot: Snapshot?, now: Date = Date()) {
         let sources = snapshot?.sources ?? []
-        let alerts = sources.flatMap { $0.firing(now: now) }
-        let breaches = sources.flatMap(\.breaches)
+        // Per-source counting settings apply here, so the badge, the CLI and every status line agree.
+        let alerts = sources.flatMap { $0.countedAlerts(now: now) }
+        let breaches = sources.flatMap(\.countedBreaches)
         let active = sources.filter { !$0.isPaused }
-        firing = alerts.count + sources.map(\.unlisted).reduce(0, +) + breaches.count
-        snoozed = active.flatMap(\.alerts).count - alerts.count
+        firing = alerts.count + sources.map(\.countedUnlisted).reduce(0, +) + breaches.count
+        snoozed = active.flatMap(\.alerts).count - sources.flatMap { $0.firing(now: now) }.count
         unknownChecks = active.flatMap(\.checks).filter { $0.state == .unknown }.count
         paused = sources.count - active.count
         pausedReason = Array(Set(sources.compactMap(\.pausedReason))).sorted().joined(separator: ", ").nonEmpty

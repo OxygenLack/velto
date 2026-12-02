@@ -99,15 +99,15 @@ Dependencies: Phase 1 (shared shell and timeout helpers)
 Dependencies: Main plan Phase 3 (#22)
 
 **Tasks**:
-- [ ] Add `countInMenuBar: Bool = true` and `menuBarMinSeverity: Severity?` to `Source`
-- [ ] Copy both into `SourceSnapshot` in `Monitor.reconcile`
-- [ ] Apply in `Status.init` / `SourceSnapshot.attention` so badge, `velto status`, xbar, starship and waybar agree; the menu still lists everything
-- [ ] Editor toggle and severity picker; CLI `--count-in-menu-bar on|off` and `--min-severity`
-- [ ] Tests: excluded source, minimum severity, `SourceResult.count` larger than items, all output formats
+- [x] Add `countInMenuBar: Bool = true` and `menuBarMinSeverity: Severity?` to `Source`
+- [x] Copy both into `SourceSnapshot` in `Monitor.reconcile`
+- [x] Apply in `Status.init` / `SourceSnapshot.attention` so badge, `velto status`, xbar, starship and waybar agree; the menu still lists everything
+- [x] Editor toggle and severity picker; CLI `--count-in-menu-bar on|off` and `--min-severity`
+- [x] Tests: excluded source, minimum severity, `SourceResult.count` larger than items, all output formats
 
 **Automated Verification**:
-- [ ] `swift build` passes
-- [ ] `swift test` passes
+- [x] `swift build` passes
+- [x] `swift test` passes
 
 ### Phase 4: Grafana Explore links
 
@@ -152,6 +152,7 @@ During implementation, document user feedback, problems, and decisions here.
 - No issue is closed by Phase 1 alone; #1 covers features 1 to 9.
 - Phase 2: the case is `NetworkCondition.command(run:label:)`, stored as `{"command":{"run":"…","label":"…"}}`; `label` is optional and the paused reason falls back to the command name. The check lives in core (`NetworkCondition.commandSucceeds`, PATH prefix shared with the command source) so tests cover it; `NetworkGate` calls it.
 - Phase 2: an availability command gets the token-command guards: `Control.needsConfirmation` asks before a new or changed one is saved from the terminal, and `Backup.needsReview` imports it switched off.
+- Phase 3: counting applies to `Status` totals only (badge, `velto status` headline, plain, Starship, Waybar, xbar, JSON). Per-source lines (`SourceState`, the menu, `velto sources`) still count everything. Like the notification minimum, alerts without a severity and unlisted command items always count under a minimum severity. Offline and unknown checks are unaffected. CLI: `--count-in-menu-bar on|off`, `--min-severity all|info|warning|critical`. No issue is closed by Phase 3 alone.
 - Phase 2: the CLI sets the command with `--requires command:CMD` and keeps an existing label; the label is set in the editor or with `velto source apply` JSON (no new CLI flag). No issue is closed by Phase 2 alone.
 
 ## References

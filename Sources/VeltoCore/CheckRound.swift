@@ -112,6 +112,7 @@ public enum CheckRound {
         if !new.isEmpty { effects.append(.newAlerts(new)) }
         if !resolved.isEmpty, config.notifyResolved { effects.append(.resolved(resolved)) }
         let remind = reminders.filter(notifiable)
+        Reminders.posted(remind, last: &state.lastReminded, now: now)
         if !remind.isEmpty { effects.append(.reminders(remind)) }
         let down = outage.down.filter { config.shouldNotifySource($0.id, now: now) }
         let up = outage.up.filter { config.shouldNotifySource($0.id, now: now) }

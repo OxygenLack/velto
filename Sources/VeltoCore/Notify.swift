@@ -64,26 +64,35 @@ public enum Reminders {
     static func key(_ source: UUID, _ alert: String) -> String { "\(source.uuidString)/\(alert)" }
 
     /// Alerts due for a reminder. `last` maps alert keys to when they last notified; alerts no longer
-    /// firing are dropped from it. A key seen for the first time starts at the alert's first sighting.
+    /// firing are dropped from it. A key seen for the first time starts now: an alert that was already
+    /// firing at a source's first check, or after a pause, waits a full interval like one seen at launch.
+    /// Paused and unreachable sources remind of nothing (their alerts are cached), but keep their keys,
+    /// so the clock survives until a successful check no longer lists the alert. Due alerts are not
+    /// marked: call `posted` for the ones actually notified, so a held-back reminder stays due.
     public static func due(_ sources: [SourceSnapshot], last: inout [String: Date], interval: TimeInterval,
                            now: Date) -> [(source: SourceSnapshot, alert: Alert)] {
         var due: [(source: SourceSnapshot, alert: Alert)] = []
         var seen = Set<String>()
-        for source in sources where !source.isPaused {
+        for source in sources {
+            if source.isPaused || source.isOffline {
+                let prefix = source.id.uuidString + "/"
+                seen.formUnion(last.keys.filter { $0.hasPrefix(prefix) })
+                continue
+            }
             for alert in source.firing(now: now) where alert.severity == .critical {
                 let key = key(source.id, alert.id)
                 seen.insert(key)
-                let since = last[key] ?? alert.firstSeen ?? now
-                if now.timeIntervalSince(since) >= interval {
-                    due.append((source, alert))
-                    last[key] = now
-                } else if last[key] == nil {
-                    last[key] = since
-                }
+                guard let since = last[key] else { last[key] = now; continue }
+                if now.timeIntervalSince(since) >= interval { due.append((source, alert)) }
             }
         }
         last = last.filter { seen.contains($0.key) }
         return due
+    }
+
+    /// Records reminders that were posted: each waits a full interval again.
+    public static func posted(_ reminders: [(source: SourceSnapshot, alert: Alert)], last: inout [String: Date], now: Date) {
+        for (source, alert) in reminders { last[key(source.id, alert.id)] = now }
     }
 
     /// The reminder map at launch. Alerts with a saved time keep it, so a restart doesn't reset the

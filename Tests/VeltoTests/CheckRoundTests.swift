@@ -73,4 +73,22 @@ import Testing
         _ = CheckRound.apply([prod.id: .checked(.success(SourceResult()))], polled: [prod], started: now, generation: state.eventGeneration, to: &state, now: now)
         #expect(state.snapshot.sources[0].alerts == before.alerts, "an answer from the old URL is dropped")
     }
+
+    @Test("#28: a reminder held back by a pause is not marked as sent and stays due") func heldBackReminder() {
+        var config = Config(sources: [prod], remindMinutes: 30)
+        config.notificationsPausedUntil = now.addingTimeInterval(3600)
+        var alert = critical; alert.firstSeen = now.addingTimeInterval(-3600)
+        let key = Reminders.key(prod.id, alert.id)
+        var state = CheckRound.State(config: config, snapshot: Snapshot(sources: [ok(prod, [alert])]),
+                                     lastReminded: [key: now.addingTimeInterval(-3600)])
+        func run(at time: Date) -> [CheckRound.Effect] {
+            CheckRound.apply([prod.id: .checked(.success(SourceResult(alerts: [alert])))], polled: [prod], started: time,
+                             generation: state.eventGeneration, to: &state, now: time)
+        }
+        #expect(!names(run(at: now)).contains("reminders"), "paused: nothing posted")
+        #expect(state.lastReminded[key] == now.addingTimeInterval(-3600), "not marked as sent")
+        let after = now.addingTimeInterval(3601)
+        #expect(names(run(at: after)).contains("reminders"), "posted once the pause ends")
+        #expect(state.lastReminded[key] == after)
+    }
 }

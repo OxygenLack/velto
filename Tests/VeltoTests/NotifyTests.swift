@@ -126,13 +126,15 @@ import Testing
         var fresh = critical; fresh.firstSeen = now.addingTimeInterval(-30 * 60)
         var old = critical; old.id = "old"; old.firstSeen = now.addingTimeInterval(-2 * 3600)
         var warm = warning; warm.firstSeen = now.addingTimeInterval(-5 * 3600)
-        var last: [String: Date] = [:]
+        var last = [Reminders.key(prod.id, fresh.id): fresh.firstSeen!, Reminders.key(prod.id, old.id): old.firstSeen!]
         var due = Reminders.due([ok(prod, [fresh, old, warm])], last: &last, interval: 3600, now: now)
         #expect(due.map(\.alert.id) == ["old"], "only critical alerts past the interval remind: \(due.map(\.alert.id))")
+        Reminders.posted(due, last: &last, now: now)
         due = Reminders.due([ok(prod, [fresh, old, warm])], last: &last, interval: 3600, now: now.addingTimeInterval(60))
         #expect(due.isEmpty, "a reminder waits a full interval")
         due = Reminders.due([ok(prod, [fresh, old])], last: &last, interval: 3600, now: now.addingTimeInterval(3601))
         #expect(Set(due.map(\.alert.id)) == ["1", "old"], "both remind after another interval")
+        Reminders.posted(due, last: &last, now: now.addingTimeInterval(3601))
         _ = Reminders.due([ok(prod, [fresh])], last: &last, interval: 3600, now: now.addingTimeInterval(3700))
         #expect(last.count == 1, "resolved alerts are forgotten")
         var seeded = Reminders.seed([ok(prod, [old])], now: now)
@@ -231,6 +233,31 @@ import Testing
         let source = ok(prod, [alert])
         var last = Reminders.seed([source], now: at(11, 0), keeping: [Reminders.key(prod.id, alert.id): at(9, 0)])
         #expect(Reminders.due([source], last: &last, interval: 3600, now: at(11, 0)).count == 1)
+    }
+
+    @Test("#28: an alert first seen after launch waits a full interval; a pause keeps its clock") func baselineAndPause() {
+        var alert = critical; alert.firstSeen = at(4, 0)
+        let source = ok(prod, [alert])
+        let key = Reminders.key(prod.id, alert.id)
+        var last: [String: Date] = [:]
+        #expect(Reminders.due([source], last: &last, interval: 4 * 3600, now: at(9, 0)).isEmpty, "firing for 5h, but new to Velto")
+        #expect(last[key] == at(9, 0), "the clock starts now")
+        var paused = source; paused.pausedReason = "VPN required"
+        #expect(Reminders.due([paused], last: &last, interval: 4 * 3600, now: at(10, 0)).isEmpty)
+        #expect(last[key] == at(9, 0), "a paused source keeps its keys")
+        #expect(Reminders.due([source], last: &last, interval: 4 * 3600, now: at(10, 5)).isEmpty, "no restart after the pause")
+    }
+
+    @Test("#98: an unreachable source reminds of nothing and keeps its clock") func offline() {
+        var alert = critical; alert.firstSeen = at(7, 0)
+        let key = Reminders.key(prod.id, alert.id)
+        var last = [key: at(9, 0)]
+        #expect(Reminders.due([failed(prod, [alert])], last: &last, interval: 1800, now: at(10, 0)).isEmpty, "cached alert, interval elapsed")
+        #expect(last[key] == at(9, 0), "key retained")
+        last = [key: at(9, 0)]
+        _ = Reminders.due([failed(prod, [alert])], last: &last, interval: 3600, now: at(9, 30))
+        #expect(Reminders.due([ok(prod, [alert])], last: &last, interval: 3600, now: at(9, 45)).isEmpty, "back within the interval: not due")
+        #expect(Reminders.due([ok(prod, [alert])], last: &last, interval: 3600, now: at(10, 0)).count == 1, "due on time")
     }
 }
 

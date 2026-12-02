@@ -60,7 +60,8 @@ public struct Status: Equatable, Sendable {
         else if sources.isEmpty { health = .unconfigured }
         else if !active.isEmpty, active.allSatisfy({ $0.lastAttempt == nil }) { health = .loading }
         // Stale before paused: if the app stopped, "paused" would be a claim nobody is checking.
-        else if let checkedAt, let snapshot, now.timeIntervalSince(checkedAt) > snapshot.staleAfter { health = .stale }
+        // A check time in the future means the clock was set back: its age is unknown, so it is not fresh.
+        else if let checkedAt, let snapshot, checkedAt > now || now.timeIntervalSince(checkedAt) > snapshot.staleAfter { health = .stale }
         else if active.isEmpty { health = .paused }
         else if offline == active.count { health = .offline }
         else if offline > 0 { health = .partial }

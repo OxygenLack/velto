@@ -85,6 +85,7 @@ import Testing
         let stale = Status(snapshot: snapshot([ok(prod, [critical])], checked: -600), now: now)
         #expect(stale.health == .stale && stale.headline == "1 cached · stale" && stale.compact == "?", "stale beats firing")
         #expect(Status(snapshot: snapshot([ok(prod)], checked: -119), now: now).health == .healthy, "2 minutes grace for fast intervals")
+        #expect(Status(snapshot: snapshot([ok(prod)], checked: 3600), now: now).health == .stale, "check time in the future after the clock was set back")
         #expect(Status(snapshot: snapshot([ok(prod)]), now: now).detail(now: now) == "Last checked 10s ago · 1 source healthy", "healthy detail")
     }
 
@@ -141,6 +142,7 @@ import Testing
         #expect(config.isDue(slow, lastChecked: now.addingTimeInterval(-900), now: now))
         #expect(config.isDue(fast, lastChecked: now.addingTimeInterval(-28), now: now), "half a tick early counts")
         #expect(!config.isDue(fast, lastChecked: now.addingTimeInterval(-26), now: now))
+        #expect(config.isDue(slow, lastChecked: now.addingTimeInterval(3600), now: now), "clock set back: due, not stalled")
         #expect(config.shortestInterval == 30)
         #expect(Config(refreshSeconds: 300, sources: [Source(name: "c", kind: .thisMac, refreshSeconds: 15), slow]).shortestInterval == 15)
         #expect(Config(refreshSeconds: 60).shortestInterval == 60, "no sources: the default")

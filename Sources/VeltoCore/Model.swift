@@ -300,10 +300,12 @@ extension Config {
     public func interval(for source: Source) -> Int { source.refreshSeconds ?? refreshSeconds }
 
     /// Due when never checked, or when its interval has passed. Half a scheduler tick early counts, so a
-    /// 30 s source checked by a 5 s tick runs every 30 s, not every 35.
+    /// 30 s source checked by a 5 s tick runs every 30 s, not every 35. A last check in the future means the
+    /// clock was set back, so the source is due rather than waiting for the clock to catch up.
     public func isDue(_ source: Source, lastChecked: Date?, now: Date) -> Bool {
         guard let lastChecked else { return true }
-        return now.timeIntervalSince(lastChecked) >= TimeInterval(interval(for: source)) - Config.schedulerTick / 2
+        let elapsed = now.timeIntervalSince(lastChecked)
+        return elapsed < 0 || elapsed >= TimeInterval(interval(for: source)) - Config.schedulerTick / 2
     }
 
     /// The shortest interval of the sources that are checked: how often the snapshot is written at least,

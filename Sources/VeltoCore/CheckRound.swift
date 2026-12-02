@@ -129,10 +129,11 @@ public enum CheckRound {
         let events = started.map { HistoryEvent(.fired, $0.alert, in: $0.source, at: now) }
             + ended.map { HistoryEvent(.resolved, $0.alert, in: $0.source, at: now) }
         state.recentEvents = (state.recentEvents + events).filter { now.timeIntervalSince($0.at) < History.flapWindow }
+        let counts = History.flapCounts(events: state.recentEvents, now: now)
         for s in state.snapshot.sources.indices {
             let sourceID = state.snapshot.sources[s].id
             for a in state.snapshot.sources[s].alerts.indices {
-                let count = History.flapCount(sourceID: sourceID, alertID: state.snapshot.sources[s].alerts[a].id, events: state.recentEvents, now: now)
+                let count = counts[History.FlapKey(sourceID: sourceID, alertID: state.snapshot.sources[s].alerts[a].id)] ?? 0
                 state.snapshot.sources[s].alerts[a].flapCount = count >= History.flapThreshold ? count : nil
             }
         }

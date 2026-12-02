@@ -71,4 +71,18 @@ public enum History {
     public static func flapCount(sourceID: UUID, alertID: String, events: [HistoryEvent], now: Date) -> Int {
         events.filter { $0.kind == .fired && $0.sourceID == sourceID && $0.alertID == alertID && now.timeIntervalSince($0.at) < flapWindow && $0.at <= now }.count
     }
+
+    public struct FlapKey: Hashable, Sendable {
+        public let sourceID: UUID
+        public let alertID: String
+    }
+
+    /// `flapCount` for every alert in one pass over `events`, for a round with many alerts.
+    public static func flapCounts(events: [HistoryEvent], now: Date) -> [FlapKey: Int] {
+        var counts: [FlapKey: Int] = [:]
+        for event in events where event.kind == .fired && now.timeIntervalSince(event.at) < flapWindow && event.at <= now {
+            counts[FlapKey(sourceID: event.sourceID, alertID: event.alertID), default: 0] += 1
+        }
+        return counts
+    }
 }

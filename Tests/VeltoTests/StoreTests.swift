@@ -20,6 +20,22 @@ extension VeltoHome {
             }
         }
 
+        @Test("An unchanged file is not rewritten (#24)") func unchangedWrite() throws {
+            try VeltoHome.withTemporaryHome {
+                func file() throws -> Int? {
+                    try FileManager.default.attributesOfItem(atPath: Store.snapshotURL.path)[.systemFileNumber] as? Int
+                }
+                let snap = snapshot([ok(prod, [critical])])
+                try Store.save(snap)
+                let first = try file()
+                try Store.save(snap)
+                #expect(try file() == first, "same bytes: the file is left alone")
+                try Store.save(snapshot([ok(prod)]))
+                #expect(try file() != first, "new bytes: replaced atomically")
+                #expect(Store.loadSnapshot() == snapshot([ok(prod)]))
+            }
+        }
+
         @Test("Failed writes are reported, not swallowed (#20)") func writeFailures() throws {
             try VeltoHome.withTemporaryHome {
                 try Store.save(Config())

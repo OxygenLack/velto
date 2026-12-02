@@ -29,6 +29,15 @@ import Testing
         #expect(LabelMatcher.exact(plain).map(\.text) == [#"alertname="GitHub degraded""#])
     }
 
+    @Test("Regex matchers compile once (#24)") func regexCache() {
+        let db = alert("1", "DiskSpaceLow", ["instance": "db-02"])
+        let matcher = LabelMatcher("instance", .regex, "db-.*")
+        #expect(LabelMatcher.regex("db-.*") === LabelMatcher.regex("db-.*"), "the compiled pattern is reused")
+        #expect((0..<100).allSatisfy { _ in matcher.matches(db) }, "same answer every time")
+        #expect((0..<3).allSatisfy { _ in !LabelMatcher("instance", .regex, "web-.*").matches(db) })
+        #expect(LabelMatcher.regex("db-(") == nil && LabelMatcher.regex("db-(") == nil, "a bad pattern stays invalid")
+    }
+
     @Test("Matcher snoozes") func mutes() throws {
         let source = UUID()
         let db2 = alert("1", "DiskSpaceLow", ["alertname": "DiskSpaceLow", "instance": "db-02"])

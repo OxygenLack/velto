@@ -34,9 +34,10 @@ public struct LabelMatcher: Codable, Hashable, Sendable, Identifiable {
         return op.isEqual ? hit : !hit
     }
 
-    /// Nil when the pattern doesn't compile, for the editor to say so.
+    /// Nil when the pattern doesn't compile, for the editor to say so. Compiled once per pattern: snoozes
+    /// are matched against every alert on every check.
     public static func regex(_ pattern: String) -> NSRegularExpression? {
-        try? NSRegularExpression(pattern: "^(?:" + pattern + ")$")
+        RegexCache.shared.regex(pattern)
     }
 
     public var isValid: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty && (!op.isRegex || Self.regex(value) != nil) }
@@ -105,5 +106,22 @@ extension SilenceRequest {
         encoder.outputFormatting = [.sortedKeys]
         request.httpBody = try? encoder.encode(body)
         return request
+    }
+}
+
+/// Compiled matcher patterns, including the ones that don't compile.
+final class RegexCache: @unchecked Sendable {
+    static let shared = RegexCache()
+    private let lock = NSLock()
+    private var compiled: [String: NSRegularExpression?] = [:]
+
+    func regex(_ pattern: String) -> NSRegularExpression? {
+        lock.lock(); defer { lock.unlock() }
+        if let cached = compiled[pattern] { return cached }
+        let regex = try? NSRegularExpression(pattern: "^(?:" + pattern + ")$")
+        // The editor compiles every partial pattern while the user types; don't keep those forever.
+        if compiled.count >= 256 { compiled.removeAll() }
+        compiled[pattern] = regex
+        return regex
     }
 }

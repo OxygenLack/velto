@@ -72,7 +72,9 @@ public enum Store {
         try writeData(encoder.encode(value), to: url)
     }
 
+    /// Skipped when the file already holds exactly `data`: reading is cheaper than an atomic replace.
     static func writeData(_ data: Data, to url: URL) throws {
+        if let current = try? Data(contentsOf: url), current == data { return }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         try data.write(to: url, options: .atomic)

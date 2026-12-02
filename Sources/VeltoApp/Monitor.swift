@@ -195,7 +195,10 @@ final class Monitor: ObservableObject {
     }
 
     private func applyMutes(now: Date = Date()) {
-        for index in snapshot.sources.indices { Snooze.apply(config.mutes, to: &snapshot.sources[index], now: now) }
+        // On a copy: every write to the published snapshot rebuilds the status item.
+        var next = snapshot
+        for index in next.sources.indices { Snooze.apply(config.mutes, to: &next.sources[index], now: now) }
+        snapshot = next
     }
 
     /// Snoozes one alert, or every alert with its name in that source, until `until`. Local only.
@@ -326,11 +329,12 @@ final class Monitor: ObservableObject {
         let old = config
         change(&config)
         guard config != old else { return }
+        var next = snapshot
         for source in config.sources {
             if let before = old.sources.first(where: { $0.id == source.id }), Source.connectionChanged(before, source),
-               let index = snapshot.sources.firstIndex(where: { $0.id == source.id }) {
+               let index = next.sources.firstIndex(where: { $0.id == source.id }) {
                 // Alerts from the old URL must not show up as if they came from the new one.
-                snapshot.sources[index] = SourceSnapshot(source: source)
+                next.sources[index] = SourceSnapshot(source: source)
                 let id = source.id
                 eventBaselines[id] = nil
                 Task { await DefaultBranchCache.shared.clear(id) }
@@ -342,7 +346,7 @@ final class Monitor: ObservableObject {
             outages.forget(removed.id)
         }
         for source in config.sources where !source.enabled { outages.forget(source.id) }
-        reconcile()
+        reconcile(next)
         pendingRefresh?.cancel()
         pendingRefresh = Task {
             try? await Task.sleep(nanoseconds: 1_200_000_000)
@@ -371,19 +375,22 @@ final class Monitor: ObservableObject {
 
     /// One snapshot entry per configured source, in config order, keeping what is known about each.
     /// Sources still being filled in stay out of the snapshot: a half-typed URL is not "offline".
-    private func reconcile() {
-        snapshot.refreshSeconds = config.shortestInterval
+    /// Publishes `base` (default: the current snapshot) once, fitted to the configured sources.
+    private func reconcile(_ base: Snapshot? = nil) {
+        var next = base ?? snapshot
+        next.refreshSeconds = config.shortestInterval
         let active = config.sources.filter(\.isActive)
         let ids = Set(active.map(\.id))
         eventBaselines = eventBaselines.filter { ids.contains($0.key) }
-        snapshot.sources = active.map { source in
-            guard var existing = snapshot.sources.first(where: { $0.id == source.id }) else { return SourceSnapshot(source: source) }
+        next.sources = active.map { source in
+            guard var existing = next.sources.first(where: { $0.id == source.id }) else { return SourceSnapshot(source: source) }
             existing.name = source.displayName
             existing.kind = source.kind
             existing.countInMenuBar = source.countInMenuBar
             existing.menuBarMinSeverity = source.menuBarMinSeverity
             return existing
         }
+        snapshot = next
         save()
     }
 

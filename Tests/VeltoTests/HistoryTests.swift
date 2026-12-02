@@ -49,6 +49,9 @@ extension VeltoHome {
             let events = [fired(-40, prod), fired(-20, prod), fired(-30, lab), fired(-10, lab)]
             #expect(History.flapCount(sourceID: prod.id, alertID: "same", events: events, now: now) == 2, "only this source's fires")
             #expect(History.flapCount(sourceID: lab.id, alertID: "same", events: events, now: now) == 2, "the other source counts its own")
+            let counts = History.flapCounts(events: events + [fired(-90, prod), fired(5, prod)], now: now)
+            #expect(counts == [History.FlapKey(sourceID: prod.id, alertID: "same"): 2, History.FlapKey(sourceID: lab.id, alertID: "same"): 2],
+                    "one pass gives the same counts, outside the hour and future fires excluded")
         }
     }
 }

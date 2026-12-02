@@ -28,4 +28,54 @@ import Testing
             #expect(vtool.allSatisfy { !$0.contains("2>/dev/null") }, "\(script): a vtool failure must say so")
         }
     }
+
+    @Test("#40: a failed release build leaves the working tree clean") func failedBuildRestores() throws {
+        let publish = try Self.text("publish-release.sh")
+        #expect(publish.contains("trap restore EXIT"))
+        #expect(publish.contains("git checkout -- VERSION RELEASE_NOTES.md \"$CASK\""))
+
+        // A throwaway checkout of publish-release.sh with a build that fails, and stubs for gh and swift.
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("velto-release-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let repo = dir.appendingPathComponent("repo"), bin = dir.appendingPathComponent("bin")
+        try FileManager.default.createDirectory(at: repo.appendingPathComponent("Casks"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let files = [
+            "VERSION": "1.0.0\n",
+            "RELEASE_NOTES.md": "# Velto v1.0.0\n\n---\n",
+            "Casks/velto.rb": "cask \"velto\" do\n  version \"1.0.0\"\n  sha256 \"0\"\nend\n",
+            "publish-release.sh": publish,
+            "build-release.sh": "exit 1\n",
+        ]
+        for (name, content) in files { try content.write(to: repo.appendingPathComponent(name), atomically: true, encoding: .utf8) }
+        for tool in ["gh": "exit 1", "swift": "exit 0"] {
+            let url = bin.appendingPathComponent(tool.key)
+            try "#!/bin/sh\n\(tool.value)\n".write(to: url, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        }
+        let git = "git -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false"
+        let setup = "git init -q -b main && git add -A && \(git) commit -q -m 'fix: something' && git clone -q --bare . ../origin.git && git remote add origin ../origin.git && git fetch -q origin"
+        #expect(try Self.run(setup, in: repo, path: bin) == 0)
+
+        #expect(try Self.run("bash publish-release.sh patch -y", in: repo, path: bin) != 0, "the stub build fails")
+        let status = Pipe()
+        #expect(try Self.run("git status --porcelain", in: repo, path: bin, output: status) == 0)
+        let dirty = String(decoding: status.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        #expect(dirty.isEmpty, "left behind: \(dirty)")
+    }
+
+    static func run(_ command: String, in directory: URL, path: URL, output: Pipe? = nil) throws -> Int32 {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/bash")
+        process.arguments = ["-c", command]
+        process.currentDirectoryURL = directory
+        var environment = ProcessInfo.processInfo.environment
+        environment["PATH"] = path.path + ":" + (environment["PATH"] ?? "/usr/bin:/bin")
+        process.environment = environment
+        process.standardOutput = output ?? FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        return process.terminationStatus
+    }
 }

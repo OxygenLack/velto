@@ -40,6 +40,13 @@ esac
 TAG="v$VERSION"
 gh release view "$TAG" -R "$REPO" >/dev/null 2>&1 && fail "Release $TAG already exists."
 
+# From here until the release commit exists, any exit (failed build, Ctrl+C, cancel) restores the files
+# this script edits, so the next run doesn't stop at the clean-tree check.
+RELEASED=false
+restore() { $RELEASED || git checkout -- VERSION RELEASE_NOTES.md "$CASK"; }
+trap restore EXIT
+trap 'echo; fail "Cancelled; nothing was changed."' INT
+
 # Use hand-written notes if present, otherwise draft them from conventional commit subjects.
 if [[ "$(head -1 RELEASE_NOTES.md)" != "# Velto $TAG" ]]; then
   LAST_TAG="$(git describe --tags --abbrev=0 2>/dev/null || true)"
@@ -60,8 +67,6 @@ if [[ "$(head -1 RELEASE_NOTES.md)" != "# Velto $TAG" ]]; then
   mv RELEASE_NOTES.md.tmp RELEASE_NOTES.md
 fi
 
-# Ctrl+C at the prompt must not leave a half-written draft behind.
-trap 'git checkout -- RELEASE_NOTES.md; echo; fail "Cancelled; nothing was changed."' INT
 echo "Releasing $CURRENT -> $VERSION with these notes:"
 echo
 awk '/^---$/{exit} {print "  " $0}' RELEASE_NOTES.md
@@ -71,16 +76,12 @@ if ! $ASSUME_YES; then
     "${EDITOR:-nano}" RELEASE_NOTES.md
     read -r -p "Publish $TAG? [y/N] " answer
   fi
-  if [[ "$answer" != "y" ]]; then
-    trap - INT
-    git checkout -- RELEASE_NOTES.md
-    fail "Cancelled; nothing was changed."
-  fi
+  [[ "$answer" == "y" ]] || fail "Cancelled; nothing was changed."
 fi
 
-trap - INT
+swift test || fail "Tests failed; nothing was released."
 echo "$VERSION" > VERSION
-bash build-release.sh "$VERSION"
+bash build-release.sh "$VERSION" || fail "Build failed; VERSION and RELEASE_NOTES.md were restored."
 ARCHIVE="dist/Velto-$VERSION-universal.zip"
 SHA="$(shasum -a 256 "$ARCHIVE" | awk '{print $1}')"
 sed -i '' -E "s/^  version \".*\"/  version \"$VERSION\"/; s/^  sha256 \".*\"/  sha256 \"$SHA\"/" "$CASK"
@@ -88,6 +89,7 @@ sed -i '' -E "s/^  version \".*\"/  version \"$VERSION\"/; s/^  sha256 \".*\"/  
 # One commit per release: version, notes and cask together, so the tag matches what brew installs.
 git add VERSION RELEASE_NOTES.md "$CASK"
 git commit -q -m "chore: release $VERSION"
+RELEASED=true
 git push -q origin main
 # Push the tag over git: creating it through the API needs the extra "workflow" token scope.
 git tag "$TAG"

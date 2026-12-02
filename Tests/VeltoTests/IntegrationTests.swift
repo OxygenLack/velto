@@ -258,6 +258,7 @@ import Testing
         let request = try #require(pd.request(credentials: Credentials(token: "k")))
         #expect(request.value(forHTTPHeaderField: "Authorization") == "Token token=k" && request.value(forHTTPHeaderField: "Accept") == "application/vnd.pagerduty+json;version=2", "PagerDuty headers")
         #expect(request.url?.absoluteString.contains("statuses%5B%5D=triggered&statuses%5B%5D=acknowledged") == true, "statuses[] encoded")
+        #expect(request.url?.query?.split(separator: "&").contains("date_range=all") == true, "open incidents of any age (#9)")
         #expect(SourceKind.pagerduty.group == .incidents && SourceKind.pagerduty.defaultURL == "https://api.pagerduty.com", "PagerDuty group and default URL")
         let n = SourceKind.pagerduty.integration
         #expect(n.normalize("https://acme.pagerduty.com/incidents") == "https://api.pagerduty.com" && n.normalize("acme.eu.pagerduty.com") == "https://api.eu.pagerduty.com", "PagerDuty web URLs map to the API")

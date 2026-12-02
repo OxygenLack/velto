@@ -11,9 +11,10 @@ public struct PagerDuty: Integration {
     public var authMethods: [AuthMethod] { [.apiKey] }
     public var headers: [String: String] { ["Accept": "application/vnd.pagerduty+json;version=2"] }
 
-    /// The first 100 open incidents, newest first. More than 100 open is already the signal.
+    /// The first 100 open incidents, newest first. More than 100 open is already the signal. `date_range=all`:
+    /// without it PagerDuty returns only incidents created in the last month.
     public func endpoint(for source: Source) -> URL? {
-        source.baseURL.flatMap { URL(string: $0 + "/incidents?statuses%5B%5D=triggered&statuses%5B%5D=acknowledged&limit=100&sort_by=created_at:desc") }
+        source.baseURL.flatMap { URL(string: $0 + "/incidents?statuses%5B%5D=triggered&statuses%5B%5D=acknowledged&date_range=all&limit=100&sort_by=created_at:desc") }
     }
 
     public func authorize(apiKey: String, _ request: inout URLRequest) {

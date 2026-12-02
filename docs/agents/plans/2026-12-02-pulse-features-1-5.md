@@ -114,15 +114,15 @@ Dependencies: Main plan Phase 3 (#22)
 Dependencies: None
 
 **Tasks**:
-- [ ] Add `exploreURL`, `exploreDatasource`, `generatorBaseURL` to `Source`
-- [ ] Pure builder: with both explore keys and a non-empty `g0.expr`, build `{exploreURL}/explore?schemaVersion=1&panes=<percent-encoded JSON>` (datasource `{type: prometheus, uid}`, query `{refId: A, expr, range: true, instant: true, editorMode: code}`, range `now-1h..now`); else resolve against `generatorBaseURL`; absolute URLs pass through; `+` decodes to a space, broken `%` stays literal; no URL means nil
-- [ ] Use it wherever `runbookURL` / `dashboardURL` are used: menu, main window, `Render.alerts`
-- [ ] Editor fields, CLI flags, USAGE.md
-- [ ] Tests: relative, absolute, `+` and `%`, missing `g0.expr`, no URL
+- [x] Add `exploreURL`, `exploreDatasource`, `generatorBaseURL` to `Source`
+- [x] Pure builder: with both explore keys and a non-empty `g0.expr`, build `{exploreURL}/explore?schemaVersion=1&panes=<percent-encoded JSON>` (datasource `{type: prometheus, uid}`, query `{refId: A, expr, range: true, instant: true, editorMode: code}`, range `now-1h..now`); else resolve against `generatorBaseURL`; absolute URLs pass through; `+` decodes to a space, broken `%` stays literal; no URL means nil
+- [x] Use it wherever `runbookURL` / `dashboardURL` are used: menu, main window, `Render.alerts`
+- [x] Editor fields, CLI flags, USAGE.md
+- [x] Tests: relative, absolute, `+` and `%`, missing `g0.expr`, no URL
 
 **Automated Verification**:
-- [ ] `swift build` passes
-- [ ] `swift test` passes
+- [x] `swift build` passes
+- [x] `swift test` passes
 
 **Manual Verification**:
 - [ ] Clicking a Mimir alert opens the expression in Grafana Explore
@@ -154,6 +154,9 @@ During implementation, document user feedback, problems, and decisions here.
 - Phase 2: an availability command gets the token-command guards: `Control.needsConfirmation` asks before a new or changed one is saved from the terminal, and `Backup.needsReview` imports it switched off.
 - Phase 3: counting applies to `Status` totals only (badge, `velto status` headline, plain, Starship, Waybar, xbar, JSON). Per-source lines (`SourceState`, the menu, `velto sources`) still count everything. Like the notification minimum, alerts without a severity and unlisted command items always count under a minimum severity. Offline and unknown checks are unaffected. CLI: `--count-in-menu-bar on|off`, `--min-severity all|info|warning|critical`. No issue is closed by Phase 3 alone.
 - Phase 2: the CLI sets the command with `--requires command:CMD` and keeps an existing label; the label is set in the editor or with `velto source apply` JSON (no new CLI flag). No issue is closed by Phase 2 alone.
+- Phase 4: the builder is `Source.alertLink(_:)` in core. `Fetcher.fetch` applies it to every fetched alert's `url` when the source has an Explore URL or a base URL, so the menu, main window, notifications, `velto alerts` (an `explore:` line) and xbar (row link plus an `--Explore` item) open the same link without the CLI reading config. A link that resolves to nothing keeps the raw value, which is never clickable; the row then falls back to the source's dashboard link, as before. The settings apply to Alertmanager and Grafana sources only (the kinds that parse `generatorURL`); `normalized()` clears them elsewhere. Changing them keeps cached alerts; new links arrive with the next check. In the panes JSON the pane `datasource` is the UID and the query `datasource` is `{type: prometheus, uid}`, as Grafana writes it. CLI: `--explore-url`, `--explore-datasource`, `--generator-base-url`. No issue is closed by Phase 4 alone.
+
+- Phase 4: the builder reads the expression from the query before the fragment. Explore and generator base URLs must be HTTP(S) roots with no query or fragment. Verified with `swift build` and `swift test`.
 
 ## References
 

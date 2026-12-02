@@ -65,6 +65,12 @@ public struct Source: Codable, Identifiable, Hashable, Sendable {
     public var countInMenuBar: Bool
     /// Only alerts and breached checks at this severity or worse count toward the menu bar. Nil counts all.
     public var menuBarMinSeverity: Severity?
+    /// Grafana root that alert links open in Explore, e.g. `https://grafana.example.com`. Needs `exploreDatasource`.
+    public var exploreURL: String
+    /// UID of the Prometheus or Mimir data source Explore runs an alert's expression against.
+    public var exploreDatasource: String
+    /// Where relative alert links such as `/graph?g0.expr=…` resolve, e.g. the Prometheus or Mimir UI.
+    public var generatorBaseURL: String
 
     public init(id: UUID = UUID(), name: String = "", kind: SourceKind = .prometheus, url: String = "",
                 orgID: String = "", auth: AuthMethod = .none, username: String = "", tokenCommand: String = "",
@@ -73,7 +79,8 @@ public struct Source: Codable, Identifiable, Hashable, Sendable {
                 thisMac: ThisMacSettings = ThisMacSettings(), dockerContext: String = "",
                 repos: [String] = [], enabled: Bool = true, notify: NotifyLevel = .all,
                 planLimit: MetricSetting = PlanUsage.defaultLimit, refreshSeconds: Int? = nil, command: String = "",
-                countInMenuBar: Bool = true, menuBarMinSeverity: Severity? = nil) {
+                countInMenuBar: Bool = true, menuBarMinSeverity: Severity? = nil,
+                exploreURL: String = "", exploreDatasource: String = "", generatorBaseURL: String = "") {
         self.id = id; self.name = name; self.kind = kind; self.url = url; self.orgID = orgID; self.auth = auth
         self.username = username; self.tokenCommand = tokenCommand; self.skipTLSVerify = skipTLSVerify; self.linkURL = linkURL
         self.requires = requires
@@ -90,6 +97,9 @@ public struct Source: Codable, Identifiable, Hashable, Sendable {
         self.command = command
         self.countInMenuBar = countInMenuBar
         self.menuBarMinSeverity = menuBarMinSeverity
+        self.exploreURL = exploreURL
+        self.exploreDatasource = exploreDatasource
+        self.generatorBaseURL = generatorBaseURL
     }
 
     // Every field but id is optional on disk, so a hand-edited or older config still loads.
@@ -121,6 +131,9 @@ public struct Source: Codable, Identifiable, Hashable, Sendable {
         command = try c.decodeIfPresent(String.self, forKey: .command) ?? ""
         countInMenuBar = try c.decodeIfPresent(Bool.self, forKey: .countInMenuBar) ?? true
         menuBarMinSeverity = c.lenient(Severity.self, forKey: .menuBarMinSeverity)
+        exploreURL = try c.decodeIfPresent(String.self, forKey: .exploreURL) ?? ""
+        exploreDatasource = try c.decodeIfPresent(String.self, forKey: .exploreDatasource) ?? ""
+        generatorBaseURL = try c.decodeIfPresent(String.self, forKey: .generatorBaseURL) ?? ""
     }
 
     public var displayName: String { name.isEmpty ? (URL(string: url)?.host ?? (kind.needsURL ? "Untitled" : kind.label)) : name }
@@ -487,6 +500,13 @@ public struct Alert: Codable, Hashable, Identifiable, Sendable {
     /// The alert's own link, when it is safe to open: `file:`, `smb:` or an app scheme from a server never is.
     public var safeURL: URL? { Self.web(url) }
 
+    /// The alert's link opens its expression in Grafana Explore (see `Source.alertLink`).
+    public var opensInExplore: Bool {
+        guard let url = safeURL else { return false }
+        return url.path.hasSuffix("/explore") && URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?.contains { $0.name == "panes" && $0.value?.isEmpty == false } == true
+    }
+
     /// Only http(s): an annotation is free text, and a `file:` or app link should not open from one click.
     public var runbookURL: URL? { Self.web(Self.first(["runbook_url", "runbook", "playbook"], in: annotations)) }
     public var owner: String? { Self.first(["team", "owner", "squad", "service_owner"], in: labels) }
@@ -515,6 +535,82 @@ extension Source {
 
     public func dashboardURL(for alert: Alert) -> URL? {
         alert.dashboardURL(base: grafanaBase ?? "")
+    }
+
+    /// Where an alert's own link (Alertmanager's `generatorURL`) goes. With `exploreURL` and
+    /// `exploreDatasource` set and a PromQL `g0.expr` in the link, its expression in Grafana Explore;
+    /// otherwise an absolute http(s) link as it is, or a relative one resolved against `generatorBaseURL`.
+    /// Nil when nothing usable is left, so the alert has no link of its own.
+    public func alertLink(_ generatorURL: String?) -> URL? {
+        guard let raw = generatorURL?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        let absolute = raw.range(of: "^[A-Za-z][A-Za-z0-9+.-]*:", options: .regularExpression) != nil
+        if absolute, Alert.web(raw) == nil { return nil }
+        if let explore = Self.exploreLink(root: exploreURL, datasource: exploreDatasource, expr: Self.queryValue("g0.expr", in: raw)) {
+            return explore
+        }
+        if absolute { return Alert.web(raw) }
+        guard let base = Self.linkRoot(generatorBaseURL) else { return nil }
+        return Alert.web(base + (raw.hasPrefix("/") ? raw : "/" + raw))
+    }
+
+    /// `{root}/explore?schemaVersion=1&panes=…`: one pane running `expr` on the Prometheus data source
+    /// `datasource` over the last hour. Nil without a root, a data source or an expression.
+    static func exploreLink(root: String, datasource: String, expr: String?) -> URL? {
+        let uid = datasource.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let expr, !uid.isEmpty, let root = Self.linkRoot(root) else { return nil }
+        let source: [String: Any] = ["type": "prometheus", "uid": uid]
+        let query: [String: Any] = ["refId": "A", "expr": expr, "range": true, "instant": true, "editorMode": "code", "datasource": source]
+        let panes: [String: Any] = ["a": ["datasource": uid, "queries": [query], "range": ["from": "now-1h", "to": "now"]] as [String: Any]]
+        guard let json = try? JSONSerialization.data(withJSONObject: panes, options: [.sortedKeys, .withoutEscapingSlashes]),
+              let encoded = String(decoding: json, as: UTF8.self).addingPercentEncoding(withAllowedCharacters: unreserved) else { return nil }
+        return URL(string: "\(root)/explore?schemaVersion=1&panes=\(encoded)")
+    }
+
+    private static let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+
+    private static func linkRoot(_ value: String) -> String? {
+        var root = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        while root.hasSuffix("/") { root.removeLast() }
+        guard let url = Alert.web(root), url.query == nil, url.fragment == nil else { return nil }
+        return root
+    }
+
+    /// A query parameter's value, form-decoded; nil when missing or blank.
+    static func queryValue(_ name: String, in link: String) -> String? {
+        let address = link.prefix { $0 != "#" }
+        guard let question = address.firstIndex(of: "?") else { return nil }
+        let query = address[address.index(after: question)...]
+        for pair in query.split(separator: "&") {
+            let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            guard parts.count == 2, formDecode(String(parts[0])) == name else { continue }
+            let value = formDecode(String(parts[1])).trimmingCharacters(in: .whitespacesAndNewlines)
+            return value.isEmpty ? nil : value
+        }
+        return nil
+    }
+
+    /// `+` is a space and `%XX` a byte; a `%` not followed by two hex digits stays as it is.
+    static func formDecode(_ text: String) -> String {
+        let input = Array(text.utf8)
+        var bytes: [UInt8] = []
+        var i = 0
+        func hex(_ b: UInt8) -> UInt8? {
+            switch b {
+            case 48...57: b - 48
+            case 65...70: b - 55
+            case 97...102: b - 87
+            default: nil
+            }
+        }
+        while i < input.count {
+            let b = input[i]
+            if b == UInt8(ascii: "+") { bytes.append(0x20); i += 1; continue }
+            if b == UInt8(ascii: "%"), i + 2 < input.count, let high = hex(input[i + 1]), let low = hex(input[i + 2]) {
+                bytes.append(high << 4 | low); i += 3; continue
+            }
+            bytes.append(b); i += 1
+        }
+        return String(decoding: bytes, as: UTF8.self)
     }
 }
 

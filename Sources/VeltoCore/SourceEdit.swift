@@ -22,17 +22,19 @@ extension Source {
         take(\.skipTLSVerify); take(\.linkURL); take(\.requires); take(\.queries); take(\.watchTargets); take(\.probes)
         take(\.thisMac); take(\.dockerContext); take(\.repos); take(\.enabled); take(\.notify); take(\.planLimit)
         take(\.refreshSeconds); take(\.command); take(\.countInMenuBar); take(\.menuBarMinSeverity)
+        take(\.exploreURL); take(\.exploreDatasource); take(\.generatorBaseURL)
         return merged
     }
 
     /// Whether going from `old` to `new` changes where alerts come from, so the cached ones must go.
-    /// Name, link, network condition, notification and menu bar settings, interval and thresholds don't; neither do
+    /// Name, links (dashboard, Explore, generator base), network condition, notification and menu bar settings, interval and thresholds don't; neither do
     /// pinned queries, target health, This Mac and plan limits, whose checks are replaced by the next check.
     public static func connectionChanged(_ old: Source, _ new: Source) -> Bool {
         func connection(_ source: Source) -> Source {
             var s = source
             s.name = ""; s.linkURL = ""; s.requires = nil; s.enabled = true; s.notify = .all; s.refreshSeconds = nil
             s.countInMenuBar = true; s.menuBarMinSeverity = nil
+            s.exploreURL = ""; s.exploreDatasource = ""; s.generatorBaseURL = ""
             s.queries = []; s.watchTargets = false; s.thisMac = ThisMacSettings(); s.planLimit = PlanUsage.defaultLimit
             return s
         }
@@ -78,6 +80,7 @@ extension Source {
         if kind != .thisMac { s.thisMac = ThisMacSettings() }
         if kind != .docker { s.dockerContext = "" }
         if kind != .command { s.command = "" }
+        if !kind.supportsExploreLinks { s.exploreURL = ""; s.exploreDatasource = ""; s.generatorBaseURL = "" }
         if kind.group != .ci { s.repos = [] }
         if !kind.isPlan { s.planLimit = PlanUsage.defaultLimit }
         s.refreshSeconds = s.refreshSeconds.map { max(5, $0) }

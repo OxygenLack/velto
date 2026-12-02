@@ -145,10 +145,13 @@ When an alert carries them, Velto shows the links people need during an incident
 
 | Shown as | Read from |
 |---|---|
+| Explore | the alert's `generatorURL` with a PromQL `g0.expr`, when the source has an Explore URL and data source (Alertmanager and Grafana sources) |
 | Runbook | annotation `runbook_url`, `runbook` or `playbook` (http and https links only) |
 | Dashboard | annotation `dashboard_url` or `grafana_url`; otherwise Grafana's `__dashboardUid__` and `__panelId__`, opened on the source's dashboard link host (or a Grafana source's URL) |
 | Owner | label `team`, `owner`, `squad` or `service_owner` |
 | Environment | label `env`, `environment`, `cluster` or `tenant` |
+
+**Grafana Explore.** Alertmanager alerts, Mimir's included, link to the Prometheus graph page, often as a relative `/graph?g0.expr=…` that opens nothing. In an Alertmanager or Grafana source's editor, under Advanced, set **Explore URL** (your Grafana, e.g. `https://grafana.example.com`) and **Explore data source** (the UID of the Prometheus or Mimir data source) and clicking the alert opens its expression in Grafana Explore over the last hour. **Alert link base** resolves other relative links, e.g. `https://mimir.example.com/prometheus`; absolute links open as they are. An alert left with no usable link opens the source's dashboard link, or nothing. The new link applies from the next check. From the terminal: `velto source edit "Mimir Alertmanager" --explore-url https://grafana.example.com --explore-datasource mimir-prod --generator-base-url https://mimir.example.com/prometheus`.
 
 ## What changed
 
@@ -305,6 +308,7 @@ velto source add command --name Tickets --command '~/bin/tickets.sh'
 velto source edit Prod --requires 'command:pgrep -q openconnect'   # vpn, a host, command:CMD or none
 velto source edit Prod --query 'count(up == 0) or vector(0)' --query-name 'Targets down' --crit 0
 velto source edit "This Mac" --metric cpu=80/95 --metric thermal=off
+velto source edit Alerts --explore-url https://grafana.example.com --explore-datasource mimir-prod   # Alertmanager alerts open in Explore
 velto source show Prod                        # its settings (--json for all of them)
 velto source test Prod                        # check once, nothing saved
 velto source secret Prod                      # store a token, password or key (prompted, or from stdin)

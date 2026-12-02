@@ -29,7 +29,7 @@ See how many alerts are firing across your sources, from Prometheus, Grafana, Lo
 
 ![Velto’s Alerts window with firing alerts grouped by source, search and severity filters](Branding/README/screen-controls.png)
 
-**Find the alert you need.** Search by alert name, target or label, filter by severity, and group alerts that share a name. Open the linked runbook or dashboard when the alert supplies one.
+**Find the alert you need.** Search by alert name, target or label, filter by severity, and group alerts that share a name. Open the linked runbook or dashboard when the alert supplies one, or the alert's expression in Grafana Explore.
 
 **Control what interrupts you.** Snooze an alert locally or silence it upstream on Alertmanager and Grafana Alerting. Quiet hours pause notifications while counts stay current. Leave a noisy source out of the menu bar count, or count only its critical alerts.
 

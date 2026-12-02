@@ -397,6 +397,7 @@ private struct AlertRow: View {
         let runbook = alert.runbookURL
         let snoozed = alert.isSnoozed(now: now)
         let dashboard = config?.dashboardURL(for: alert)
+        let explore = alert.opensInExplore ? alert.safeURL : nil
         VStack(alignment: .leading, spacing: 0) {
             HoverRow(action: url.map { url in { open(url) } }) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -419,8 +420,9 @@ private struct AlertRow: View {
                 }
             }
             // Outside the row's button: a button inside a button label would swallow the click.
-            if runbook != nil || dashboard != nil {
+            if runbook != nil || dashboard != nil || explore != nil {
                 HStack(spacing: 6) {
+                    if let explore { LinkChip(title: "Explore", systemImage: "magnifyingglass") { open(explore) } }
                     if let runbook { LinkChip(title: "Runbook", systemImage: "book") { open(runbook) } }
                     if let dashboard { LinkChip(title: "Dashboard", systemImage: "chart.xyaxis.line") { open(dashboard) } }
                 }
@@ -456,7 +458,7 @@ private struct AlertRow: View {
                 Button("Copy Annotations") { copy(alert.annotations.sorted { $0.key < $1.key }.map { "\($0.key)=\"\($0.value)\"" }.joined(separator: "\n")) }
             }
             if url != nil || runbook != nil || dashboard != nil { Divider() }
-            if let url { Button("Open") { open(url) } }
+            if let url { Button(url == explore ? "Open in Explore" : "Open") { open(url) } }
             if let runbook { Button("Open Runbook") { open(runbook) } }
             if let dashboard { Button("Open Dashboard") { open(dashboard) } }
         }

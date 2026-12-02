@@ -289,6 +289,17 @@ struct SourceEditor: View {
                         TextField("", text: $source.linkURL, prompt: Text("https://grafana.example.com/alerting/list")).glassField().frame(width: 360)
                     }
                 }
+                if source.kind.supportsExploreLinks {
+                    GlassRow(label: "Explore URL", detail: "With a data source UID, alerts open their expression in Grafana Explore") {
+                        TextField("", text: $source.exploreURL, prompt: Text("https://grafana.example.com")).glassField().frame(width: 360)
+                    }
+                    GlassRow(label: "Explore data source", detail: "UID of the Prometheus or Mimir data source in Grafana") {
+                        TextField("", text: $source.exploreDatasource, prompt: Text("mimir-prod")).glassField().frame(width: 360)
+                    }
+                    GlassRow(label: "Alert link base", detail: "Where relative alert links like /graph?g0.expr=… open") {
+                        TextField("", text: $source.generatorBaseURL, prompt: Text("https://mimir.example.com/prometheus")).glassField().frame(width: 360)
+                    }
+                }
                 GlassRow(label: "Skip TLS certificate verification",
                          detail: source.skipTLSVerify ? "Only for self-signed certificates on networks you trust. Anyone in the middle could read the token." : nil) {
                     Toggle("", isOn: $source.skipTLSVerify).toggleStyle(.switch).labelsHidden()

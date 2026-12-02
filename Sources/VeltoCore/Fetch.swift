@@ -162,7 +162,14 @@ public enum AlertParser {
 public enum Fetcher {
     /// One check of a source, by its integration.
     public static func fetch(for source: Source, credentials: Credentials) async throws -> SourceResult {
-        try await source.kind.integration.fetch(source, credentials: credentials)
+        var result = try await source.kind.integration.fetch(source, credentials: credentials)
+        // Resolved here, once, so the menu, notifications, `velto alerts` and xbar all open the same link.
+        if source.kind.supportsExploreLinks, !source.exploreURL.isEmpty || !source.generatorBaseURL.isEmpty {
+            for index in result.alerts.indices {
+                if let link = source.alertLink(result.alerts[index].url) { result.alerts[index].url = link.absoluteString }
+            }
+        }
+        return result
     }
 
     /// Sends one request to a source and returns the body of a 2xx answer; anything else is a `FetchError`.

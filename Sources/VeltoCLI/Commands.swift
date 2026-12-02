@@ -348,6 +348,10 @@ func sourceShow() {
     }
     if source.skipTLSVerify { rows.append(("tls", "not verified")) }
     if !source.linkURL.isEmpty { rows.append(("link", source.linkURL)) }
+    if !source.exploreURL.isEmpty || !source.exploreDatasource.isEmpty {
+        rows.append(("explore", [source.exploreURL, source.exploreDatasource].filter { !$0.isEmpty }.joined(separator: " · ")))
+    }
+    if !source.generatorBaseURL.isEmpty { rows.append(("link base", source.generatorBaseURL)) }
     if let requires = source.requires { rows.append(("only when", requires.command.map { "\($0) exits 0 · \(requires.pausedReason)" } ?? requires.pausedReason)) }
     rows.append(("notify", source.notify.label))
     if !source.countInMenuBar { rows.append(("menu bar", "not counted")) }
@@ -411,6 +415,9 @@ func applySourceOptions(_ source: inout Source) {
     }
     if let value = option("--skip-tls") { source.skipTLSVerify = onOff(value, "--skip-tls") }
     if let link = option("--link") { source.linkURL = link }
+    if let explore = option("--explore-url") { source.exploreURL = explore }
+    if let datasource = option("--explore-datasource") { source.exploreDatasource = datasource }
+    if let base = option("--generator-base-url") { source.generatorBaseURL = base }
     if let requires = option("--requires") {
         guard let condition = Parse.condition(requires, current: source.requires) else { fail("--requires command: needs a command, e.g. command:'pgrep -q openconnect'") }
         source.requires = condition
@@ -665,6 +672,8 @@ Options:
   --skip-tls on|off  --requires vpn|HOST|command:CMD|none  --interval default|15s|5m|1h  --notify all|critical|off
   --count-in-menu-bar on|off             off leaves it out of the menu bar count and status lines
   --min-severity all|info|warning|critical   only this severity or worse counts in the menu bar
+  --explore-url URL  --explore-datasource UID               open alert expressions in Grafana Explore
+  --generator-base-url URL               resolves relative alert links (Alertmanager and Grafana)
   --context NAME                         Docker context
   --command CMD                          what a command source runs: prints a number or JSON items
   --repo OWNER/REPO[@BRANCH]  --remove-repo OWNER/REPO       CI sources

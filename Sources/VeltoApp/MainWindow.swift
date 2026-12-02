@@ -840,8 +840,9 @@ private struct AlertListRow: View {
                     }
                     .foregroundStyle(Glass.muted.opacity(0.7))
                 }
-                if runbook != nil || dashboard != nil {
+                if runbook != nil || dashboard != nil || explore != nil {
                     HStack(spacing: 8) {
+                        if let explore { Button { open(explore) } label: { Label("Explore", systemImage: "magnifyingglass") }.buttonStyle(GlassButtonStyle()) }
                         if let runbook { Button { open(runbook) } label: { Label("Runbook", systemImage: "book") }.buttonStyle(GlassButtonStyle()) }
                         if let dashboard { Button { open(dashboard) } label: { Label("Dashboard", systemImage: "chart.xyaxis.line") }.buttonStyle(GlassButtonStyle()) }
                     }
@@ -894,12 +895,13 @@ private struct AlertListRow: View {
                 Button("Copy Annotations") { copy(alert.annotations.sorted { $0.key < $1.key }.map { "\($0.key)=\"\($0.value)\"" }.joined(separator: "\n")) }
             }
             if url != nil || runbook != nil || dashboard != nil { Divider() }
-            if let url { Button("Open") { open(url) } }
+            if let url { Button(url == explore ? "Open in Explore" : "Open") { open(url) } }
             if let runbook { Button("Open Runbook") { open(runbook) } }
             if let dashboard { Button("Open Dashboard") { open(dashboard) } }
         }
     }
 
+    private var explore: URL? { alert.opensInExplore ? alert.safeURL : nil }
     private var runbook: URL? { alert.runbookURL }
     private var dashboard: URL? { config?.dashboardURL(for: alert) }
 

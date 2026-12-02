@@ -90,6 +90,7 @@ public enum Render {
                 out += "    " + style.severity(alert.severity, "●") + " " + pad(alert.name) + "  " + style.muted(place)
                     + (alert.isNew(now: now) ? "  " + style.info("new") : "")
                     + (alert.flapCount.map { "  " + style.warning("⟳ \($0)× in 1h") } ?? "") + "\n"
+                if alert.opensInExplore, let explore = alert.safeURL { out += "      " + style.muted("explore: \(explore.absoluteString)") + "\n" }
                 if let runbook = alert.runbookURL { out += "      " + style.muted("runbook: \(runbook.absoluteString)") + "\n" }
             }
             // A paused source's cached checks are not current: like `breaches`, leave them out.
@@ -219,6 +220,7 @@ public enum Render {
                 if let url = alert.safeURL { line += " href=\(url.absoluteString)" }
                 lines.append(line)
                 // Without the app's config there is no Grafana base, so only explicit dashboard links show here.
+                if alert.opensInExplore, let explore = alert.safeURL { lines.append("--Explore | href=\(explore.absoluteString)") }
                 if let runbook = alert.runbookURL { lines.append("--Runbook | href=\(runbook.absoluteString)") }
                 if let dashboard = alert.dashboardURL(base: "") { lines.append("--Dashboard | href=\(dashboard.absoluteString)") }
             }

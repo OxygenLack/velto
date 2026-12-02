@@ -6,6 +6,8 @@ protocol SilenceIntegration: Integration {
 
 extension SourceKind {
     public var canSilence: Bool { integration is any SilenceIntegration }
+    /// Alertmanager v2 alerts carry a `generatorURL` that Explore and base URL settings can turn into a link.
+    public var supportsExploreLinks: Bool { integration is AlertmanagerAPI }
 }
 
 extension Source {

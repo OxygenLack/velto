@@ -29,7 +29,10 @@ struct Ruler: PrometheusQueryIntegration {
     func normalize(_ url: String) -> String {
         // A base URL never has a query: a pasted graph link does (`/graph?g0.expr=up`).
         let base = url.split(separator: "?", maxSplits: 1).first.map(String.init) ?? url
-        return URLText.strip(base, suffixes: ["/api/v1/alerts", "/api/v1/rules", "/alerting/list", "/alerts", "/graph"])
+        // Prometheus 3 UI pages (`/query` is its home page) are never a base path either.
+        return URLText.strip(base, suffixes: ["/api/v1/alerts", "/api/v1/rules", "/alerting/list", "/alerts", "/graph", "/query",
+                                              "/targets", "/rules", "/service-discovery", "/status", "/tsdb-status",
+                                              "/alertmanager-discovery"])
     }
 
     /// Alerts and every pinned query, concurrently. Only the alerts request decides whether the source is

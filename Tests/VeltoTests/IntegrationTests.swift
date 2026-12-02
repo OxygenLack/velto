@@ -19,6 +19,9 @@ import Testing
         #expect(SourceKind.prometheus.integration.normalize(" https://prom.example.com/api/v1/alerts ") == "https://prom.example.com", "pasted alerts API URL")
         #expect(SourceKind.prometheus.integration.normalize("https://prom.example.com/graph?g0.expr=up") == "https://prom.example.com", "graph link with a query")
         #expect(SourceKind.prometheus.integration.normalize("https://prom.example.com/graph/") == "https://prom.example.com", "graph page")
+        #expect(SourceKind.prometheus.integration.normalize("https://prom.example.com/query?g0.expr=up") == "https://prom.example.com", "Prometheus 3 query page")
+        #expect(SourceKind.prometheus.integration.normalize("https://prom.example.com/targets?search=") == "https://prom.example.com"
+              && SourceKind.prometheus.integration.normalize("https://prom.example.com/prom/rules") == "https://prom.example.com/prom", "Prometheus 3 UI routes")
         #expect(SourceKind.mimir.integration.normalize("https://mimir.example.com/prometheus/") == "https://mimir.example.com/prometheus", "mimir prefix kept")
         #expect(SourceKind.grafana.integration.normalize("https://g.example.com/alerting/list/") == "https://g.example.com", "grafana alert list page")
         #expect(SourceKind.alertmanager.integration.normalize("https://am.example.com/#/alerts") == "https://am.example.com", "alertmanager UI page")

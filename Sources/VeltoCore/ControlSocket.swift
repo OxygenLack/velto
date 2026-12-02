@@ -98,6 +98,19 @@ public enum ControlSocket {
         return exchange(request, token: token, socket: directory.appendingPathComponent("control.sock"), timeout: timeout)
     }
 
+    /// Sends `request` once the app answers a ping. A running app may not be listening yet (it opens the socket
+    /// late in its launch, e.g. while a login item starts it), so pings are retried for up to `ready` seconds
+    /// before the request goes out exactly once. Nil when no ping is answered or the request gets no reply.
+    public static func send(_ request: Control.Request, timeout: TimeInterval, ready: TimeInterval = 15, interval: TimeInterval = 0.2,
+                            exchange: (Control.Request, TimeInterval) -> Control.Reply? = { ControlSocket.exchange($0, timeout: $1) }) -> Control.Reply? {
+        let deadline = Date().addingTimeInterval(ready)
+        while exchange(Control.Request(command: .ping), 0.5) == nil {
+            guard Date() < deadline else { return nil }
+            Thread.sleep(forTimeInterval: interval)
+        }
+        return exchange(request, timeout)
+    }
+
     static func exchange(_ request: Control.Request, token: String, socket path: URL, timeout: TimeInterval) -> Control.Reply? {
         guard var address = address(path.path) else { return nil }
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)

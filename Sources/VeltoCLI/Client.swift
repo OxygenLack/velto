@@ -12,7 +12,7 @@ func send(_ command: Control.Command, timeout: TimeInterval = 20) -> String? {
         timeout = max(timeout, 180)
     }
     let request = Control.Request(command: command)
-    guard let reply = ControlSocket.exchange(request, timeout: timeout) else {
+    guard let reply = ControlSocket.send(request, timeout: timeout) else {
         fail("Velto didn't answer. Is it up to date? Check with: velto doctor")
     }
     if let error = reply.error { fail(error) }

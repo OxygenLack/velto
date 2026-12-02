@@ -108,6 +108,24 @@ import Testing
         #expect(ControlSocket.exchange(Control.Request(command: .ping), directory: dir, timeout: 2) == nil)
     }
 
+    @Test("A request waits until the app answers a ping (#66)") func waitsUntilReady() {
+        let request = Control.Request(command: .ping)
+        var pings = 0, sent = 0
+        let reply = ControlSocket.send(request, timeout: 5, ready: 5, interval: 0.01) { outgoing, _ in
+            if outgoing.id == request.id { sent += 1; return Control.Reply(id: outgoing.id, message: "done") }
+            pings += 1
+            return pings < 3 ? nil : Control.Reply(id: outgoing.id)
+        }
+        #expect(reply?.message == "done" && pings == 3 && sent == 1, "two unanswered pings, then the request goes out once")
+
+        var tries = 0
+        #expect(ControlSocket.send(request, timeout: 5, ready: 0.05, interval: 0.01) { outgoing, _ in
+            if outgoing.id == request.id { Issue.record("sent before the app was ready") }
+            tries += 1
+            return nil
+        } == nil && tries > 1, "never ready: retried, nothing sent")
+    }
+
     @Test("No app listening: no reply, no hang") func nobodyHome() throws {
         let dir = try folder()
         defer { try? FileManager.default.removeItem(at: dir) }

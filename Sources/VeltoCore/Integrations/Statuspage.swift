@@ -89,6 +89,8 @@ public struct Statuspage: Integration {
         // Components catch the minutes before the vendor writes an incident. Group rows are skipped: their
         // children report. Two or more affected children of one group become one alert, so a CDN with
         // dozens of rerouted datacenters reads "Asia · 12 components in partial outage", not 12 alerts.
+        // A grouped component keeps the group's id even alone, so going from one to two affected children
+        // does not end one alert and start another.
         let affected = summary.components.filter {
             $0.group != true && !covered.contains($0.id) && ($0.status == "major_outage" || $0.status == "partial_outage")
         }
@@ -98,7 +100,7 @@ public struct Statuspage: Integration {
             if groupID.isEmpty || members.count == 1 {
                 components += members.map { component in
                     let major = component.status == "major_outage"
-                    return Alert(id: "sp:c:\(component.id)", name: "\(component.name) · \(major ? "Major" : "Partial") outage",
+                    return Alert(id: groupID.isEmpty ? "sp:c:\(component.id)" : "sp:g:\(groupID)", name: "\(component.name) · \(major ? "Major" : "Partial") outage",
                                  severity: major ? .critical : .warning)
                 }
             } else {

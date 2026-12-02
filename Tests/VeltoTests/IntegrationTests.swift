@@ -156,8 +156,18 @@ import Testing
         #expect(try Statuspage.parse(noIncidents).map(\.severity) == [.critical], "incident.io pages without an incidents list")
         let cdn = Data(#"{"components":[{"id":"asia","name":"Asia","status":"partial_outage","group":true},{"id":"a1","name":"Tokyo","status":"partial_outage","group_id":"asia"},{"id":"a2","name":"Osaka","status":"major_outage","group_id":"asia"},{"id":"e","name":"Europe","status":"operational","group":true},{"id":"e1","name":"Paris","status":"partial_outage","group_id":"e"}],"incidents":[]}"#.utf8)
         let folded = try Statuspage.parse(cdn)
-        #expect(folded.map(\.id) == ["sp:g:asia", "sp:c:e1"] && folded[0].name == "Asia · 2 components in major outage" && folded[0].target == "Tokyo, Osaka"
+        #expect(folded.map(\.id) == ["sp:g:asia", "sp:g:e"] && folded[0].name == "Asia · 2 components in major outage" && folded[0].target == "Tokyo, Osaka"
               && folded[0].severity == .critical && folded[1].name == "Paris · Partial outage", "grouped components fold into one alert: \(folded.map(\.name))")
+
+        // #51: one affected child, then two in the same group: the alert keeps its id, nothing ends or starts.
+        let one = Data(#"{"components":[{"id":"asia","name":"Asia","status":"partial_outage","group":true},{"id":"a1","name":"Tokyo","status":"partial_outage","group_id":"asia"},{"id":"a2","name":"Osaka","status":"operational","group_id":"asia"}],"incidents":[]}"#.utf8)
+        let two = Data(#"{"components":[{"id":"asia","name":"Asia","status":"partial_outage","group":true},{"id":"a1","name":"Tokyo","status":"partial_outage","group_id":"asia"},{"id":"a2","name":"Osaka","status":"partial_outage","group_id":"asia"}],"incidents":[]}"#.utf8)
+        let page = Source(kind: .statuspage, url: "https://status.example.com")
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let first = SnapshotMerge.merge(previous: SourceSnapshot(source: page), result: .success(SourceResult(alerts: try Statuspage.parse(one))), now: start)
+        let second = SnapshotMerge.merge(previous: first.source, result: .success(SourceResult(alerts: try Statuspage.parse(two))), now: start + 60)
+        #expect(first.source.alerts.map(\.id) == ["sp:g:asia"] && first.source.alerts[0].name == "Tokyo · Partial outage", "one child keeps its name")
+        #expect(second.source.alerts.map(\.id) == ["sp:g:asia"] && second.started.isEmpty && second.ended.isEmpty, "second child changes no id")
 
         #expect(Source(kind: .statuspage, url: "https://www.githubstatus.com/").alertsURL()?.absoluteString == "https://www.githubstatus.com/api/v2/summary.json", "endpoint, trailing slash")
         #expect(Source(kind: .statuspage, url: "https://www.githubstatus.com").alertsURL()?.absoluteString == "https://www.githubstatus.com/api/v2/summary.json", "endpoint")

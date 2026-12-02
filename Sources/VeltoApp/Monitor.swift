@@ -45,7 +45,11 @@ final class Monitor: ObservableObject {
     /// The last hour of history, kept in memory for flap counts instead of re-reading the file each check.
     private var recentEvents: [HistoryEvent] = []
     private var lastPrune = Date.distantPast
-    private var refreshQueued = false
+    /// Sources being checked now. Each one is applied as soon as it answers, so a slow source delays
+    /// only itself; the spinner shows while any is running.
+    private var inFlight: Set<UUID> = [] { didSet { if isRefreshing != !inFlight.isEmpty { isRefreshing = !inFlight.isEmpty } } }
+    /// Sources asked for by `refresh()` while they were still being checked: checked again when they return.
+    private var refreshQueued: Set<UUID> = []
     private var lastReminded: [String: Date] = [:]
     /// What `state.json` holds, so it is written only when the reminder map changes.
     private var savedReminded: [String: Date] = [:]
@@ -92,19 +96,18 @@ final class Monitor: ObservableObject {
         refresh()
     }
 
-    /// Checks every source at once (Check Now, waking, a config edit). A request made while one is running
-    /// is queued, not dropped, so a config edit mid-check is still picked up.
+    /// Checks every source at once (Check Now, waking, a config edit). A source still being checked is
+    /// queued, not dropped, so a config edit mid-check is still picked up.
     func refresh() {
-        guard !isRefreshing else { refreshQueued = true; return }
-        check(config.sources.filter(\.isActive))
+        let active = config.sources.filter(\.isActive)
+        refreshQueued.formUnion(active.map(\.id).filter(inFlight.contains))
+        check(active.filter { !inFlight.contains($0.id) })
     }
 
-    /// The scheduler tick: checks only the sources whose own interval has passed. Skipped while a check
-    /// runs; the next tick picks up whatever is still due.
+    /// The scheduler tick: checks only the sources whose own interval has passed and that are not still
+    /// running; the next tick picks up whatever is still due.
     private func refreshDue() {
-        guard !isRefreshing else { return }
-        let now = Date()
-        check(config.sources.filter { $0.isActive && config.isDue($0, lastChecked: lastPolled[$0.id], now: now) })
+        check(config.dueSources(lastChecked: lastPolled, inFlight: inFlight, now: Date()))
     }
 
     private func check(_ sources: [Source]) {
@@ -112,9 +115,9 @@ final class Monitor: ObservableObject {
         let started = Date()
         let generation = eventGeneration
         for source in sources { lastPolled[source.id] = started }
-        isRefreshing = true
+        inFlight.formUnion(sources.map(\.id))
         Task {
-            let results = await withTaskGroup(of: (UUID, CheckRound.Outcome).self) { group in
+            await withTaskGroup(of: (UUID, CheckRound.Outcome).self) { group in
                 for source in sources {
                     group.addTask {
                         if let condition = source.requires, !(await NetworkGate.satisfied(condition)) {
@@ -128,13 +131,14 @@ final class Monitor: ObservableObject {
                         }
                     }
                 }
-                var results: [UUID: CheckRound.Outcome] = [:]
-                for await (id, result) in group { results[id] = result }
-                return results
+                for await (id, result) in group {
+                    apply([id: result], polled: sources, started: started, generation: generation, at: Date())
+                    inFlight.remove(id)
+                    if refreshQueued.remove(id) != nil, let source = config.sources.first(where: { $0.id == id && $0.isActive }) {
+                        check([source])
+                    }
+                }
             }
-            apply(results, polled: sources, started: started, generation: generation, at: Date())
-            isRefreshing = false
-            if refreshQueued { refreshQueued = false; refresh() }
         }
     }
 

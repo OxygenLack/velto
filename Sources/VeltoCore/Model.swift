@@ -312,6 +312,12 @@ extension Config {
         sources.filter(\.isActive).map(interval(for:)).min() ?? refreshSeconds
     }
 
+    /// What a scheduler tick checks: active sources that are due and not still being checked, so a slow
+    /// source delays only itself.
+    public func dueSources(lastChecked: [UUID: Date], inFlight: Set<UUID>, now: Date) -> [Source] {
+        sources.filter { $0.isActive && !inFlight.contains($0.id) && isDue($0, lastChecked: lastChecked[$0.id], now: now) }
+    }
+
     /// "30 s", "1 min", "15 min", "1 h".
     public static func intervalLabel(_ seconds: Int) -> String {
         seconds < 60 ? "\(seconds) s" : seconds < 3600 ? "\(seconds / 60) min" : "\(seconds / 3600) h"

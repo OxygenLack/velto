@@ -142,6 +142,10 @@ import Testing
         #expect(config.isDue(fast, lastChecked: now.addingTimeInterval(-28), now: now), "half a tick early counts")
         #expect(!config.isDue(fast, lastChecked: now.addingTimeInterval(-26), now: now))
         #expect(config.shortestInterval == 30)
+        let due = config.dueSources(lastChecked: [fast.id: now.addingTimeInterval(-60), slow.id: now.addingTimeInterval(-900)],
+                                    inFlight: [slow.id], now: now)
+        #expect(due.map(\.id) == [fast.id], "a source still being checked is skipped, the others are not held back")
+        #expect(config.dueSources(lastChecked: [:], inFlight: [], now: now).count == 2, "nothing in flight: every due source")
         #expect(Config(refreshSeconds: 300, sources: [Source(name: "c", kind: .thisMac, refreshSeconds: 15), slow]).shortestInterval == 15)
         #expect(Config(refreshSeconds: 60).shortestInterval == 60, "no sources: the default")
         #expect(Config.intervalLabel(15) == "15 s" && Config.intervalLabel(120) == "2 min" && Config.intervalLabel(3600) == "1 h")

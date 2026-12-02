@@ -170,26 +170,56 @@ public enum Backup {
             || source.requires?.command?.isEmpty == false
     }
 
-    /// Sources from a backup that aren't configured yet, matched by id and by kind plus URL. Accepts a
-    /// backup file or a whole config.json. Sources that `needsReview` come back disabled.
+    /// Sources from a backup that aren't configured yet (see `unconfigured`). Accepts a backup file or a
+    /// whole config.json. Sources that `needsReview` come back disabled.
     public static func sources(from data: Data, existing: [Source]) throws -> [Source] {
         var decoded: [Source]
         if let file = try? Store.decoder.decode(File.self, from: data) { decoded = file.sources }
         else { decoded = try Store.decoder.decode(Config.self, from: data).sources }
         // Same rules as a source saved from the CLI, so a hand-edited backup can't bring in foreign settings.
         decoded = decoded.map { $0.normalized() }
-        var ids = Set(existing.map(\.id))
-        var endpoints = Set(existing.filter { !$0.url.isEmpty }.map { "\($0.kind.rawValue) \($0.url) \($0.orgID)" })
-        return decoded.filter { source in
-            let endpoint = "\(source.kind.rawValue) \(source.url) \(source.orgID)"
-            guard !ids.contains(source.id), source.url.isEmpty || !endpoints.contains(endpoint) else { return false }
-            ids.insert(source.id)
-            if !source.url.isEmpty { endpoints.insert(endpoint) }
-            return true
-        }.map { source in
+        return unconfigured(decoded, existing: existing).map { source in
             var source = source
             if needsReview(source) { source.enabled = false }
             return source
         }
+    }
+
+    /// The sources that aren't configured yet: an incoming source is skipped when its id is taken or when an
+    /// existing source has the same `identity`. Incoming sources are not matched against each other, so two
+    /// GitHub sources on api.github.com with different repos both come in; only the one-per-Mac kinds are.
+    public static func unconfigured(_ sources: [Source], existing: [Source]) -> [Source] {
+        var ids = Set(existing.map(\.id))
+        var known = Set(existing.map { identity($0.normalized()) })
+        return sources.filter { source in
+            let key = identity(source.normalized())
+            guard !ids.contains(source.id), !known.contains(key) else { return false }
+            ids.insert(source.id)
+            if isPerMachine(source.kind) { known.insert(key) }
+            return true
+        }
+    }
+
+    /// This Mac and the AI plans read local data: a second one on the same Mac would count everything twice.
+    static func isPerMachine(_ kind: SourceKind) -> Bool { kind == .thisMac || kind.isPlan }
+
+    /// What makes a source a different one, apart from its id and settings like name, interval or notify
+    /// level. A one-per-Mac kind is identified by its kind alone. Probe and query ids are left out: the same
+    /// probe added on another Mac has its own id.
+    struct Identity: Hashable {
+        var kind: SourceKind
+        var url = "", orgID = "", username = "", dockerContext = "", command = ""
+        var repos: [String] = []
+        var probes: [Probe] = []
+        var queries: [PinnedQuery] = []
+    }
+
+    static func identity(_ source: Source) -> Identity {
+        guard !isPerMachine(source.kind) else { return Identity(kind: source.kind) }
+        let none = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+        return Identity(kind: source.kind, url: source.url, orgID: source.orgID, username: source.username,
+                        dockerContext: source.dockerContext, command: source.command, repos: source.repos,
+                        probes: source.probes.map { var p = $0; p.id = none; return p },
+                        queries: source.queries.map { var q = $0; q.id = none; return q })
     }
 }

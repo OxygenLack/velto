@@ -218,7 +218,7 @@ Velto needs two fresh successful polls after startup, sleep, a failed poll, or a
 - **Check interval:** each source's editor has **Check every**: Default (the interval in Settings → General) or its own, from 15 seconds to 1 hour. Check a CI repo or a status page every 15 minutes and a probe every 15 seconds. **Check Now** always checks every source.
 - **Duplicate** a source (editor header or right-click) for another tenant or environment; the stored token is copied too.
 - **Reorder** with Move Up and Move Down in the right-click menu. The order applies to the menu and `velto alerts`.
-- **Backup:** Settings → Backup exports sources as JSON and imports them on another Mac. Tokens and passwords stay in the Keychain and aren't exported; an import skips sources you already have and also accepts a `config.json`. Imported sources with a token command, a command source's command, an availability command or **Skip TLS verification** are added switched off: check the command or setting in their editor, then turn them on.
+- **Backup:** Settings → Backup exports sources as JSON and imports them on another Mac. Tokens and passwords stay in the Keychain and aren't exported; an import skips sources you already have (the same kind, URL, tenant and repos, context, probes or queries; This Mac and plan sources once per Mac) and also accepts a `config.json`. Imported sources with a token command, a command source's command, an availability command or **Skip TLS verification** are added switched off: check the command or setting in their editor, then turn them on.
 
 ## Work and home
 

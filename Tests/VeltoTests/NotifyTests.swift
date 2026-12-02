@@ -269,3 +269,30 @@ extension VeltoHome {
         #expect(added.map(\.tokenCommand)[0] == "az account get-access-token", "kept, for review")
     }
 }
+
+@Suite struct BackupIdentityTests {
+    @Test("#58: one-per-Mac sources from another Mac aren't added a second time") func perMachine() throws {
+        let mac = Source(name: "This Mac", kind: .thisMac, url: "")
+        let otherMac = Source(name: "This Mac", kind: .thisMac, url: "")
+        let claude = Source(name: "Claude plan", kind: .claudePlan, url: "")
+        let added = try Backup.sources(from: try Backup.export([otherMac, claude]), existing: [mac])
+        #expect(added.map(\.id) == [claude.id])
+        let twice = try Backup.sources(from: try Backup.export([claude, Source(name: "Claude", kind: .claudePlan, url: "")]), existing: [])
+        #expect(twice.map(\.id) == [claude.id], "one plan source per kind, also within one file")
+        let local = Source(name: "Docker", kind: .docker, url: "")
+        var remote = Source(name: "Docker remote", kind: .docker, url: ""); remote.dockerContext = "remote"
+        var sameContext = Source(name: "Docker again", kind: .docker, url: ""); sameContext.dockerContext = "remote"
+        #expect(try Backup.sources(from: try Backup.export([remote]), existing: [local]).map(\.id) == [remote.id], "another Docker context is new")
+        #expect(try Backup.sources(from: try Backup.export([sameContext]), existing: [remote]).isEmpty, "the same Docker context is not")
+    }
+
+    @Test("#116: sources sharing kind and URL are all imported unless one is already configured") func sharedEndpoint() throws {
+        var personal = Source(name: "GitHub personal", kind: .githubActions, url: "https://api.github.com"); personal.repos = ["a/x", "a/y"]
+        var work = Source(name: "GitHub work", kind: .githubActions, url: "https://api.github.com"); work.repos = ["corp/api"]
+        let backup = try Backup.export([personal, work])
+        #expect(try Backup.sources(from: backup, existing: []).map(\.id) == [personal.id, work.id], "both come in on an empty Mac")
+        #expect(try Backup.sources(from: backup, existing: [personal]).map(\.id) == [work.id], "a removed source comes back")
+        var copy = personal; copy.id = UUID(); copy.name = "Copy"
+        #expect(try Backup.sources(from: try Backup.export([copy]), existing: [personal]).isEmpty, "an identical source under another id is skipped")
+    }
+}

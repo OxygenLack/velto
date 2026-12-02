@@ -42,6 +42,18 @@ extension VeltoHome {
             }
         }
 
+        @Test("History --source matches by id across renames (#65)") func historySource() {
+            func fired(_ source: UUID, _ name: String) -> HistoryEvent {
+                HistoryEvent(at: now, sourceID: source, source: name, alertID: "a", name: "A", kind: .fired)
+            }
+            let removed = UUID()
+            let events = [fired(prod.id, "prod"), fired(prod.id, "production"), fired(lab.id, lab.name), fired(removed, "Old lab")]
+            #expect(History.events(events, source: "Production", sources: [prod, lab]) == Array(events.prefix(2)), "events from before a rename match")
+            #expect(History.events(events, source: String(prod.id.uuidString.prefix(8)), sources: [prod, lab]) == Array(events.prefix(2)), "id prefix")
+            #expect(History.events(events, source: "old lab", sources: [prod, lab]) == [events[3]], "a removed source by its stored name")
+            #expect(History.events(events, source: "Prodution", sources: [prod, lab]) == nil, "an unknown name is an error")
+        }
+
         @Test("Flap count is per source (#31)") func flapsPerSource() {
             func fired(_ minutes: Double, _ source: Source) -> HistoryEvent {
                 HistoryEvent(at: now.addingTimeInterval(minutes * 60), sourceID: source.id, source: source.name, alertID: "same", name: "A", kind: .fired)

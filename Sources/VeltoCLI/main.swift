@@ -158,8 +158,14 @@ case "history":
         fail("--since takes a duration like 30m, 24h or 7d")
     }
     let source = option("--source")
-    let events = History.load(since: Date().addingTimeInterval(-amount * seconds))
-        .filter { source == nil || $0.source.caseInsensitiveCompare(source!) == .orderedSame }
+    let since = Date().addingTimeInterval(-amount * seconds)
+    var events = History.load()
+    if let source {
+        let sources = ((try? Store.loadConfig()) ?? nil)?.sources ?? []
+        guard let matched = History.events(events, source: source, sources: sources) else { fail("no source named \"\(source)\" · see: velto sources") }
+        events = matched
+    }
+    events = events.filter { $0.at >= since }
     if let format = exportFormat() {
         print(Export.history(events, format: format), terminator: format == .csv ? "" : "\n")
     } else {

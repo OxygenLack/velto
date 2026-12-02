@@ -66,6 +66,21 @@ public enum History {
         try Store.writeData(data, to: Store.historyURL)
     }
 
+    /// `velto history --source`: the events of the source with this name, or this id prefix as `velto sources`
+    /// shows it, matched by source id so events from before a rename still count. A name no configured source
+    /// has falls back to the name stored in the events, for a removed source. nil when nothing has that name.
+    public static func events(_ events: [HistoryEvent], source text: String, sources: [Source]) -> [HistoryEvent]? {
+        let lower = text.lowercased()
+        var ids = Set(sources.filter { $0.displayName.lowercased() == lower }.map(\.id))
+        if ids.isEmpty, lower.count >= 4 {
+            let byID = sources.filter { $0.id.uuidString.lowercased().hasPrefix(lower) }
+            if byID.count == 1 { ids = [byID[0].id] }
+        }
+        if ids.isEmpty { ids = Set(events.filter { $0.source.lowercased() == lower }.map(\.sourceID)) }
+        guard !ids.isEmpty else { return nil }
+        return events.filter { ids.contains($0.sourceID) }
+    }
+
     /// How often this alert of this source started firing in the last hour. Alert ids are only unique
     /// within a source: two Prometheus servers can both fire `HighMemoryUsage` for the same labels.
     public static func flapCount(sourceID: UUID, alertID: String, events: [HistoryEvent], now: Date) -> Int {

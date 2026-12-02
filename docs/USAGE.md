@@ -40,7 +40,7 @@ Velto reads at most 10 MB per answer and keeps the first 1,000 alerts per source
 
 **Uptime Kuma:** create a key in Kuma under Settings → API Keys. Creating the first API key permanently turns off password access to `/metrics`, so anything else that scraped it with your password needs a key too. Up, maintenance and group monitors are ignored.
 
-**PagerDuty:** create a key under Integrations → API Access Keys and tick Read-only. Velto shows the 100 newest open incidents. Opsgenie isn't supported because its REST API shuts down on 2027-04-05, and Grafana OnCall OSS was archived in March 2026.
+**PagerDuty:** create a key under Integrations → API Access Keys and tick Read-only. Velto reads up to 1,000 open incidents, 100 per request; past that a warning check says the list is cut. Opsgenie isn't supported because its REST API shuts down on 2027-04-05, and Grafana OnCall OSS was archived in March 2026.
 
 **Gatus:** only basic auth is supported. Gatus's OIDC login needs a browser, which a menu bar poller can't do.
 

@@ -265,6 +265,25 @@ import Testing
         #expect(prod.request(credentials: Credentials())?.value(forHTTPHeaderField: "Accept") == "application/json", "other kinds keep the JSON Accept")
     }
 
+    @Test("PagerDuty pages past 100 open incidents (#111)") func pagerDutyPaging() async throws {
+        func page(_ ids: ClosedRange<Int>, more: Bool) -> Data {
+            let incidents = ids.map { #"{"id":"P\#($0)","status":"triggered","urgency":"high"}"# }.joined(separator: ",")
+            return Data(#"{"incidents":[\#(incidents)],"more":\#(more)}"#.utf8)
+        }
+        var offsets: [Int] = []
+        let two = try await PagerDuty.collect { offset in
+            offsets.append(offset)
+            return offset == 0 ? page(1...100, more: true) : page(100...150, more: false)
+        }
+        #expect(offsets == [0, 100], "pages with offset until more is false")
+        #expect(two.alerts.count == 150 && Set(two.alerts.map(\.id)).count == 150 && two.checks.isEmpty, "every incident once, no warning")
+
+        let endless = try await PagerDuty.collect { offset in page(offset + 1...offset + 100, more: true) }
+        #expect(endless.alerts.count == 1000, "bounded at 1,000")
+        try #require(endless.checks.count == 1, "more:true after the last page yields the warning check")
+        #expect(endless.checks[0].state == .warn && endless.checks[0].message == "More than 1000 open incidents · only the newest 1000 are shown")
+    }
+
     @Test("Docker") func docker() async {
         func line(_ id: String, _ state: String, _ status: String, labels: String = "") -> String {
             #"{"ID":"\#(id)","Names":"\#(id)-name","Image":"img:\#(id)","State":"\#(state)","Status":"\#(status)","Labels":"\#(labels)"}"#

@@ -11,7 +11,7 @@ public struct PagerDuty: Integration {
     public var authMethods: [AuthMethod] { [.apiKey] }
     public var headers: [String: String] { ["Accept": "application/vnd.pagerduty+json;version=2"] }
 
-    /// The first 100 open incidents, newest first. More than 100 open is already the signal. `date_range=all`:
+    /// The first page of open incidents, newest first; `fetch` pages on with `offset`. `date_range=all`:
     /// without it PagerDuty returns only incidents created in the last month.
     public func endpoint(for source: Source) -> URL? {
         source.baseURL.flatMap { URL(string: $0 + "/incidents?statuses%5B%5D=triggered&statuses%5B%5D=acknowledged&date_range=all&limit=100&sort_by=created_at:desc") }
@@ -34,8 +34,33 @@ public struct PagerDuty: Integration {
     }
 
     public func fetch(_ source: Source, credentials: Credentials) async throws -> SourceResult {
-        let data = try await fetchEndpoint(for: source, credentials: credentials)
-        return SourceResult(alerts: try Self.parse(data))
+        guard let url = endpoint(for: source)?.absoluteString else { throw FetchError.invalidURL }
+        return try await Self.collect { offset in
+            guard let page = URL(string: offset == 0 ? url : url + "&offset=\(offset)") else { throw FetchError.invalidURL }
+            return try await Fetcher.send(source.request(for: page, credentials: credentials), for: source)
+        }
+    }
+
+    static let pageSize = 100
+    /// Pages read per check: 1,000 open incidents, the most a source keeps (`SnapshotMerge.alertLimit`).
+    static let pageLimit = 10
+    static let truncatedCheckID = "pd:truncated"
+
+    /// Every open incident, page by page while PagerDuty says there are `more`. A single page was a sliding
+    /// window past 100: an incident pushed off it read as resolved, and as new when it came back. Past
+    /// `pageLimit` pages a warning check says the list is cut.
+    static func collect(page: (_ offset: Int) async throws -> Data) async throws -> SourceResult {
+        var alerts: [Alert] = []
+        var seen = Set<String>()
+        for index in 0..<pageLimit {
+            let (found, more) = try parsePage(try await page(index * pageSize))
+            alerts += found.filter { seen.insert($0.id).inserted } // a new incident shifts the pages by one
+            if !more { return SourceResult(alerts: alerts.sorted(by: AlertParser.order)) }
+        }
+        let shown = pageLimit * pageSize
+        let check = Check(id: truncatedCheckID, name: "Open incidents", display: "over \(shown)", state: .warn,
+                          message: "More than \(shown) open incidents · only the newest \(shown) are shown")
+        return SourceResult(alerts: alerts.sorted(by: AlertParser.order), checks: [check])
     }
 
     private struct Response: Decodable {
@@ -51,12 +76,16 @@ public struct PagerDuty: Integration {
             let service: Service?
         }
         let incidents: [Incident]
+        let more: Bool?
     }
 
     /// Triggered high urgency is critical, triggered low urgency a warning, acknowledged is info.
-    public static func parse(_ data: Data) throws -> [Alert] {
+    public static func parse(_ data: Data) throws -> [Alert] { try parsePage(data).alerts }
+
+    /// One page of incidents and whether PagerDuty has more.
+    static func parsePage(_ data: Data) throws -> (alerts: [Alert], more: Bool) {
         guard let response = try? JSONDecoder().decode(Response.self, from: data) else { throw FetchError.unexpectedResponse }
-        return response.incidents.compactMap { incident -> Alert? in
+        let alerts = response.incidents.compactMap { incident -> Alert? in
             let severity: Severity
             switch (incident.status, incident.urgency) {
             case ("triggered", "low"): severity = .warning
@@ -69,5 +98,6 @@ public struct PagerDuty: Integration {
                          target: incident.service?.summary, summary: incident.incident_number.map { "#\($0)" },
                          activeAt: incident.created_at.flatMap(AlertParser.parseDate), url: incident.html_url)
         }.sorted(by: AlertParser.order)
+        return (alerts, response.more ?? false)
     }
 }

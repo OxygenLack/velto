@@ -5,6 +5,7 @@ import Foundation
 /// properties instead of switching on `SourceKind`, so a new kind is one file plus its editor section.
 public protocol Integration: Sendable {
     var kind: SourceKind { get }
+    var label: String { get }
     var group: IntegrationGroup { get }
     /// False for kinds that read nothing over HTTP from a user-given URL: Probes, This Mac, Docker.
     var needsURL: Bool { get }
@@ -17,6 +18,10 @@ public protocol Integration: Sendable {
     var incompleteHint: String { get }
     /// The methods the editor offers. Empty hides the Authentication section.
     var authMethods: [AuthMethod] { get }
+    /// Whether to expose a tenant field and send its value as `X-Scope-OrgID`.
+    var usesTenant: Bool { get }
+    /// Built-in environment variable names used when no Keychain secret or explicit username was supplied.
+    var credentialEnvironment: (secret: String?, user: String?) { get }
     /// The main URL Velto reads, shown in the editor. Nil when the source isn't usable yet or reads no URL.
     func endpoint(for source: Source) -> URL?
     func isComplete(_ source: Source) -> Bool
@@ -72,6 +77,8 @@ extension Integration {
     public var checksOnly: Bool { false }
     public var incompleteHint: String { needsURL ? "Needs a URL" : "Incomplete" }
     public var authMethods: [AuthMethod] { [.none, .bearer, .command, .basic] }
+    public var usesTenant: Bool { false }
+    public var credentialEnvironment: (secret: String?, user: String?) { (nil, nil) }
     public var headers: [String: String] { [:] }
     public func isComplete(_ source: Source) -> Bool { endpoint(for: source) != nil }
     public func authorize(apiKey: String, _ request: inout URLRequest) {
@@ -80,6 +87,11 @@ extension Integration {
     public func normalize(_ url: String) -> String { URLText.trimmed(url) }
     public func keyHelp(for source: Source) -> KeyHelp? { nil }
     public func suggestion() async -> Suggestion? { nil }
+
+    func fetchEndpoint(for source: Source, credentials: Credentials) async throws -> Data {
+        guard let url = endpoint(for: source) else { throw FetchError.invalidURL }
+        return try await Fetcher.send(source.request(for: url, credentials: credentials), for: source)
+    }
 }
 
 extension SourceKind {
@@ -103,10 +115,12 @@ extension SourceKind {
         }
     }
 
+    public var label: String { integration.label }
     public var group: IntegrationGroup { integration.group }
     public var needsURL: Bool { integration.needsURL }
     public var checksOnly: Bool { integration.checksOnly }
     public var authMethods: [AuthMethod] { integration.authMethods }
+    public var usesTenant: Bool { integration.usesTenant }
     public var defaultURL: String? { integration.defaultURL }
     public var urlPrompt: String { integration.urlPrompt }
     public var incompleteHint: String { integration.incompleteHint }

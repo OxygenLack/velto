@@ -43,33 +43,6 @@ extension Source {
     /// The alerts endpoint for this source type, from its integration. Nil for kinds that read no alerts URL.
     public func alertsURL() -> URL? { kind.integration.endpoint(for: self) }
 
-    /// The Prometheus HTTP API root: `{base}/api/v1` for Prometheus, `{base}/prometheus/api/v1` for Mimir.
-    public var prometheusAPI: String? {
-        guard let alerts = alertsURL()?.absoluteString, kind == .prometheus || kind == .mimir else { return nil }
-        return String(alerts.dropLast("/alerts".count))
-    }
-
-    /// `/api/v1/query?query=…`, with `+`, `&` and `=` escaped: URLComponents leaves `+` alone, and a
-    /// server reads it as a space.
-    public func queryURL(_ query: String) -> URL? {
-        guard let api = prometheusAPI else { return nil }
-        var allowed = CharacterSet.alphanumerics
-        allowed.insert(charactersIn: "-._~")
-        guard let encoded = query.addingPercentEncoding(withAllowedCharacters: allowed) else { return nil }
-        return URL(string: api + "/query?query=" + encoded)
-    }
-
-    /// Where the Alertmanager v2 API lives, for silences. Nil for kinds that have none.
-    public var alertmanagerBase: String? {
-        var base = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        while base.hasSuffix("/") { base.removeLast() }
-        switch kind {
-        case .alertmanager: return base
-        case .grafana: return base + "/api/alertmanager/grafana"
-        default: return nil
-        }
-    }
-
     /// Has what its kind needs: a usable URL, or for probes at least one target. Incomplete sources are skipped by the poller
     /// and left out of the snapshot.
     public var isComplete: Bool { kind.integration.isComplete(self) }
@@ -187,52 +160,9 @@ public enum AlertParser {
 
 /// Fetches one source. A fresh ephemeral session per check keeps cookies and caches out of the picture.
 public enum Fetcher {
-    public static func alerts(for source: Source, credentials: Credentials) async throws -> [Alert] {
-        guard let request = source.request(credentials: credentials) else { throw FetchError.invalidURL }
-        let data = try await send(request, for: source)
-        return try source.kind.canSilence ? AlertParser.alertmanagerV2(data) : AlertParser.prometheus(data)
-    }
-
     /// One check of a source, by its integration.
     public static func fetch(for source: Source, credentials: Credentials) async throws -> SourceResult {
         try await source.kind.integration.fetch(source, credentials: credentials)
-    }
-
-    /// "Targets up 214/216" from `/api/v1/targets`, when the source watches targets.
-    public static func targetCheck(for source: Source, credentials: Credentials) async -> Check? {
-        guard source.kind == .prometheus, source.watchTargets, let api = source.prometheusAPI,
-              let url = URL(string: api + "/targets?state=active") else { return nil }
-        do {
-            return try TargetHealth.check(from: try await send(source.request(for: url, credentials: credentials), for: source))
-        } catch {
-            return TargetHealth.check(error: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
-        }
-    }
-
-    static func queryChecks(for source: Source, credentials: Credentials) async -> [Check] {
-        guard source.kind == .prometheus || source.kind == .mimir, !source.queries.isEmpty else { return [] }
-        return await withTaskGroup(of: (Int, Check).self) { group in
-            for (index, query) in source.queries.enumerated() {
-                group.addTask { (index, await check(query, for: source, credentials: credentials)) }
-            }
-            var results: [(Int, Check)] = []
-            for await result in group { results.append(result) }
-            return results.sorted { $0.0 < $1.0 }.map(\.1)
-        }
-    }
-
-    /// One pinned query, evaluated. Never throws: errors become an unknown check with the reason.
-    public static func check(_ query: PinnedQuery, for source: Source, credentials: Credentials) async -> Check {
-        guard let url = source.queryURL(query.query) else { return query.check(error: FetchError.invalidURL.errorDescription!) }
-        do {
-            let (data, status) = try await exchange(source.request(for: url, credentials: credentials), for: source)
-            guard (200..<300).contains(status) else {
-                return query.check(error: QueryParser.errorMessage(data) ?? FetchError.http(status).errorDescription!)
-            }
-            return query.check(value: query.worst(of: try QueryParser.values(data)))
-        } catch {
-            return query.check(error: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
-        }
     }
 
     /// Sends one request to a source and returns the body of a 2xx answer; anything else is a `FetchError`.

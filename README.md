@@ -33,9 +33,11 @@ See how many alerts are firing across your sources, from Prometheus, Grafana, Lo
 
 **Control what interrupts you.** Snooze an alert locally or silence it upstream on Alertmanager and Grafana Alerting. Quiet hours pause notifications while counts stay current.
 
+**Route alerts to your workflows.** Match firing and resolved alerts, preview the payload, and send CloudEvents to an HTTPS webhook. Start in Dry Run and choose manual approval or automatic delivery when ready. [Routing setup](docs/USAGE.md#route-alerts-to-webhooks)
+
 ![Velto’s Settings window showing the check interval, menu bar options and notification preferences](Branding/README/screen-settings.png)
 
-**Keep status in your workflow.** Run `velto alerts` in your terminal or add a status line to Starship, xbar or SwiftBar. They read Velto’s local cache without polling your servers. Everything the app does, from snoozes and silences to sources and settings, also works from `velto`. Add a GitHub Actions or GitLab source to hear when your default branch breaks.
+**Keep status in your workflow.** Run `velto alerts` in your terminal or add a status line to Starship, xbar or SwiftBar. They read Velto’s local cache without polling your servers. Use `velto` to manage sources, snoozes, silences, and settings. Add a GitHub Actions or GitLab source to hear when your default branch breaks.
 
 **Watch your own metrics.** Pin a PromQL query to a Prometheus or Grafana Mimir source and set thresholds for the values you care about. Add direct probes for services outside your monitoring stack. Add **This Mac** to keep an eye on CPU, memory pressure, disk, heat and battery. Add **Docker** to hear when a container turns unhealthy or crashes.
 

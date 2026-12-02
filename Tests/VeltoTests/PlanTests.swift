@@ -104,7 +104,7 @@ import Testing
 
         let (connected, record) = ClaudeSettings.connect(settings: settings, record: nil, veltoPath: Self.velto)
         let line = try #require(connected["statusLine"] as? [String: Any])
-        #expect(line["command"] as? String == "'\(Self.velto)' statusline --then '\(Self.burn)'")
+        #expect(line["command"] as? String == "'\(Self.velto)' statusline --then '\(Self.burn)' || sh -c '\(Self.burn)'")
         #expect(line["padding"] as? Int == 0 && line["type"] as? String == "command", "other statusLine keys stay")
         #expect(connected["model"] as? String == "opus" && connected["hooks"] != nil, "other keys untouched")
         #expect(ClaudeSettings.state(settings: connected, record: record, veltoPath: Self.velto) == .connected(wrapped: Self.burn))
@@ -119,7 +119,7 @@ import Testing
         #expect(ClaudeSettings.state(settings: edited, record: record, veltoPath: Self.velto) == .changedByHand)
 
         let (reconnected, record2) = ClaudeSettings.connect(settings: connected, record: record, veltoPath: "/new/velto")
-        #expect((reconnected["statusLine"] as? [String: Any])?["command"] as? String == "'/new/velto' statusline --then '\(Self.burn)'", "reconnect keeps the wrapped command")
+        #expect((reconnected["statusLine"] as? [String: Any])?["command"] as? String == "'/new/velto' statusline --then '\(Self.burn)' || sh -c '\(Self.burn)'", "reconnect keeps the wrapped command")
         #expect(ClaudeSettings.same(record2.original, original), "reconnect keeps the first original")
 
         let bare: [String: Any] = ["model": "opus"]
@@ -150,6 +150,38 @@ import Testing
             try ClaudeSettings.connect(veltoPath: Self.velto, settingsURL: settings, recordURL: record, backupURL: backup)
         }
         #expect(try String(contentsOf: settings, encoding: .utf8) == "{ not json", "invalid JSON is left alone")
+    }
+
+    @Test("A moved Velto falls back, then repairs") func moved() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("velto-moved-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let gone = dir.appendingPathComponent("Old.app/Contents/Helpers/velto").path
+
+        // Claude Code runs the line through a shell: with Velto gone, the wrapped command still gets stdin.
+        let line = ClaudeSettings.command(veltoPath: gone, wrapped: "cat; echo done")
+        let shell = Process()
+        shell.executableURL = URL(fileURLWithPath: "/bin/sh")
+        shell.arguments = ["-c", line]
+        let input = Pipe(), output = Pipe()
+        shell.standardInput = input
+        shell.standardOutput = output
+        shell.standardError = FileHandle.nullDevice
+        try shell.run()
+        input.fileHandleForWriting.write(Data("json".utf8))
+        try input.fileHandleForWriting.close()
+        shell.waitUntilExit()
+        #expect(String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self) == "jsondone\n")
+
+        let settings = dir.appendingPathComponent("settings.json")
+        let record = dir.appendingPathComponent("record.json")
+        let backup = dir.appendingPathComponent("backup.json")
+        try #"{"statusLine": {"type": "command", "command": "/Users/me/.cargo/bin/burn statusline"}}"#.write(to: settings, atomically: true, encoding: .utf8)
+        try ClaudeSettings.connect(veltoPath: gone, settingsURL: settings, recordURL: record, backupURL: backup)
+        #expect(try ClaudeSettings.repairMoved(veltoPath: Self.velto, settingsURL: settings, recordURL: record, backupURL: backup))
+        let repaired = try ClaudeSettings.load(settings)
+        #expect(ClaudeSettings.state(settings: repaired, record: ClaudeSettings.loadRecord(record), veltoPath: Self.velto) == .connected(wrapped: Self.burn))
+        #expect(try !ClaudeSettings.repairMoved(veltoPath: Self.velto, settingsURL: settings, recordURL: record, backupURL: backup), "already right: no write")
     }
 
     @Test("velto statusline run") func run() async throws {

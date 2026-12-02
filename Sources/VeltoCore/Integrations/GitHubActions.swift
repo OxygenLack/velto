@@ -5,6 +5,7 @@ import Foundation
 public struct GitHubActions: RepoHost {
     public init() {}
     public var kind: SourceKind { .githubActions }
+    public var label: String { "GitHub Actions" }
     public var group: IntegrationGroup { .ci }
     public var defaultURL: String? { "https://api.github.com" }
     public var urlPrompt: String { "https://api.github.com" }

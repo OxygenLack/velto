@@ -132,6 +132,16 @@ public enum ClaudeSettings {
         return (path, ClaudeStatusLine.splitFirstWord(String(value)).map { $0.0 })
     }
 
+    /// `velto statusline` always exits 0, so the `||` branch runs only when Velto can't start (the app
+    /// moved or was deleted). Then the wrapped command still gets Claude Code's JSON, untouched on stdin.
+    /// `sh -c` keeps a wrapped `a; b` from running `b` after Velto too.
+    static func command(veltoPath: String, wrapped: String?) -> String {
+        let velto = ClaudeStatusLine.shellQuote(veltoPath) + " statusline"
+        guard let wrapped else { return velto }
+        let quoted = ClaudeStatusLine.shellQuote(wrapped)
+        return velto + " --then " + quoted + " || sh -c " + quoted
+    }
+
     private static func command(_ statusLine: Any?) -> String? { (statusLine as? [String: Any])?["command"] as? String }
 
     static func same(_ a: Any?, _ b: Any?) -> Bool {
@@ -167,8 +177,7 @@ public enum ClaudeSettings {
         }
         var line = current as? [String: Any] ?? [:]
         line["type"] = "command"
-        line["command"] = ClaudeStatusLine.shellQuote(veltoPath) + " statusline"
-            + (wrapped.map { " --then " + ClaudeStatusLine.shellQuote($0) } ?? "")
+        line["command"] = command(veltoPath: veltoPath, wrapped: wrapped)
         var settings = settings
         settings["statusLine"] = line
         return (settings, Record(original: original, written: line))
@@ -184,6 +193,17 @@ public enum ClaudeSettings {
     }
 
     // MARK: Files
+
+    /// Reconnects when the status line runs a copy of Velto that no longer exists, so moving the app
+    /// doesn't leave Claude Code on the fallback. A copy that still exists (a dev build) keeps the line.
+    @discardableResult
+    public static func repairMoved(veltoPath: String, settingsURL: URL = settingsURL, recordURL: URL = Store.claudeStatusLineURL,
+                                   backupURL: URL = Store.claudeSettingsBackupURL) throws -> Bool {
+        guard let velto = parseVelto(command(try load(settingsURL)["statusLine"])), velto.path != veltoPath,
+              !FileManager.default.isExecutableFile(atPath: velto.path) else { return false }
+        try connect(veltoPath: veltoPath, settingsURL: settingsURL, recordURL: recordURL, backupURL: backupURL)
+        return true
+    }
 
     /// A missing file is empty settings; an unreadable one is an error, so Velto never overwrites it.
     public static func load(_ url: URL = settingsURL) throws -> [String: Any] {

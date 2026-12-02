@@ -4,6 +4,7 @@ import Foundation
 public struct UptimeKuma: Integration {
     public init() {}
     public var kind: SourceKind { .uptimeKuma }
+    public var label: String { "Uptime Kuma" }
     public var group: IntegrationGroup { .uptime }
     public var urlPrompt: String { "https://kuma.example.com" }
     public var authMethods: [AuthMethod] { [.apiKey] }

@@ -34,6 +34,20 @@ import Testing
         #expect(IntegrationGroup.allCases.allSatisfy { !$0.kinds.isEmpty }, "every group has at least one kind")
     }
 
+    @Test("Source capabilities follow their connector") func capabilities() {
+        let kinds = SourceKind.allCases
+        #expect(kinds.filter(\.canSilence) == [.grafana, .alertmanager])
+        #expect(kinds.filter(\.usesTenant) == [.mimir, .alertmanager, .loki])
+        #expect(kinds.filter(\.supportsPinnedQueries) == [.prometheus, .mimir])
+        #expect(kinds.filter(\.supportsScrapeTargets) == [.prometheus])
+
+        let mimir = SourceKind.mimir.integration.credentialEnvironment
+        let loki = SourceKind.loki.integration.credentialEnvironment
+        #expect(mimir.secret == "MIMIR_API_KEY" && mimir.user == "MIMIR_API_USER")
+        #expect(loki.secret == "LOKI_PASSWORD" && loki.user == "LOKI_USERNAME")
+        #expect(kinds.filter { $0.integration.credentialEnvironment.secret != nil } == [.mimir, .loki])
+    }
+
     @Test("This Mac gauges and Check decoding") func gauges() throws {
         #expect(ThisMac.cpuCheck(18, settings: ThisMacSettings.defaultCPU).gauge == 0.18, "CPU gauge")
         #expect(ThisMac.diskCheck(available: 41, total: 100, settings: ThisMacSettings.defaultDisk).gauge == 0.41, "disk free gauge")

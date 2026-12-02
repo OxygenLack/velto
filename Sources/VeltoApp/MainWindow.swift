@@ -3,7 +3,7 @@ import SwiftUI
 import VeltoCore
 
 enum Pane: String, Hashable, CaseIterable {
-    case overview, alerts, sources, settings
+    case overview, alerts, sources, routing, settings
 
     var title: String { rawValue.capitalized }
 
@@ -12,6 +12,7 @@ enum Pane: String, Hashable, CaseIterable {
         case .overview: "square.grid.2x2"
         case .alerts: "bell"
         case .sources: "square.3.layers.3d"
+        case .routing: "point.3.connected.trianglepath.dotted"
         case .settings: "gearshape"
         }
     }
@@ -57,6 +58,7 @@ struct MainView: View {
     @ObservedObject var navigation: MainNavigation
     let notifier: Notifier
     let actions: MainWindowActions
+    var eventRouter: EventRouter? = nil
 
     var body: some View {
         HStack(spacing: 0) {
@@ -80,6 +82,14 @@ struct MainView: View {
             case .overview: OverviewPage(monitor: monitor, navigation: navigation, actions: actions, header: header)
             case .alerts: AlertsPage(monitor: monitor, open: actions.open, header: header)
             case .sources: SourcesPage(monitor: monitor, navigation: navigation, header: header)
+            case .routing:
+                if let eventRouter {
+                    Page(title: "Routing", subtitle: "Send matching infrastructure events to a webhook.") {
+                        header
+                    } content: {
+                        RoutingPage(router: eventRouter, monitor: monitor)
+                    }
+                }
             case .settings: SettingsPage(monitor: monitor, notifier: notifier, header: header)
             }
         }

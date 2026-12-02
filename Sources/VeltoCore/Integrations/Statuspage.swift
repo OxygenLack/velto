@@ -5,6 +5,7 @@ import Foundation
 public struct Statuspage: Integration {
     public init() {}
     public var kind: SourceKind { .statuspage }
+    public var label: String { "Status page" }
     public var group: IntegrationGroup { .uptime }
     public var urlPrompt: String { "https://www.githubstatus.com" }
     public var authMethods: [AuthMethod] { [] }
@@ -17,8 +18,8 @@ public struct Statuspage: Integration {
     public func normalize(_ url: String) -> String { URLText.origin(url) }
 
     public func fetch(_ source: Source, credentials: Credentials) async throws -> SourceResult {
-        guard let url = endpoint(for: source) else { throw FetchError.invalidURL }
-        let alerts = try Self.parse(try await Fetcher.send(source.request(for: url, credentials: credentials), for: source))
+        let data = try await fetchEndpoint(for: source, credentials: credentials)
+        let alerts = try Self.parse(data)
         // Component alerts have no page of their own: open the status page.
         return SourceResult(alerts: alerts.map { alert in
             var alert = alert

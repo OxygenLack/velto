@@ -5,6 +5,7 @@ import Foundation
 public struct Docker: Integration {
     public init() {}
     public var kind: SourceKind { .docker }
+    public var label: String { "Docker" }
     public var group: IntegrationGroup { .local }
     public var needsURL: Bool { false }
     public var incompleteHint: String { "Context may only contain letters, digits, dots, dashes and underscores" }

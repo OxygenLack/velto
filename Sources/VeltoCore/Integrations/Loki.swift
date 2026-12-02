@@ -5,6 +5,9 @@ import Foundation
 public struct Loki: Integration {
     public init() {}
     public var kind: SourceKind { .loki }
+    public var label: String { "Grafana Loki" }
+    public var usesTenant: Bool { true }
+    public var credentialEnvironment: (secret: String?, user: String?) { ("LOKI_PASSWORD", "LOKI_USERNAME") }
     public var group: IntegrationGroup { .alerting }
     public var urlPrompt: String { "https://loki.example.com" }
 
@@ -22,7 +25,8 @@ public struct Loki: Integration {
     /// through a gateway, so a failing health request marks just its own check.
     public func fetch(_ source: Source, credentials: Credentials) async throws -> SourceResult {
         async let ready = Self.readyCheck(for: source, credentials: credentials)
-        let alerts = try await Fetcher.alerts(for: source, credentials: credentials)
+        let data = try await fetchEndpoint(for: source, credentials: credentials)
+        let alerts = try AlertParser.prometheus(data)
         return SourceResult(alerts: alerts, checks: [await ready])
     }
 

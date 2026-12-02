@@ -5,6 +5,7 @@ import Foundation
 public struct Gatus: Integration {
     public init() {}
     public var kind: SourceKind { .gatus }
+    public var label: String { "Gatus" }
     public var group: IntegrationGroup { .uptime }
     public var urlPrompt: String { "https://status.example.com" }
     public var authMethods: [AuthMethod] { [.none, .basic] }
@@ -18,8 +19,9 @@ public struct Gatus: Integration {
     }
 
     public func fetch(_ source: Source, credentials: Credentials) async throws -> SourceResult {
-        guard let url = endpoint(for: source), let base = source.baseURL else { throw FetchError.invalidURL }
-        return SourceResult(alerts: try Self.parse(try await Fetcher.send(source.request(for: url, credentials: credentials), for: source), base: base))
+        guard let base = source.baseURL else { throw FetchError.invalidURL }
+        let data = try await fetchEndpoint(for: source, credentials: credentials)
+        return SourceResult(alerts: try Self.parse(data, base: base))
     }
 
     private struct Endpoint: Decodable {

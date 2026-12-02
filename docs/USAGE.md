@@ -166,6 +166,18 @@ Velto notifies when an alert starts firing. Settings → Notifications tunes wha
 - **Actions:** alert notifications offer Snooze 1 Hour, Snooze 4 Hours and Snooze Until Tomorrow, plus **Open in Browser** when the alert has a link or runbook. A summary of more than three alerts offers Snooze All 1 Hour and Pause Notifications 1 Hour.
 - **Send Test Notification** checks that macOS lets Velto through. If notifications are blocked, Settings says so with a link to System Settings.
 
+## Route alerts to webhooks
+
+Open **Routing → Add Destination**, enter an HTTPS webhook URL, then add a rule. Rules match alerts that fire or resolve by source, severity, exact alert name, and label conditions. Preview a rule against the current snapshot before saving.
+
+New rules start in **Dry Run**, which records matches locally. **Manual Approval** lets you review the payload and approve it in **Delivery History** within 15 minutes while the source state still matches. **Automatic** sends fresh matches after you enable it. If several delivery rules match one destination, the first rule wins. Dry runs can still record their matches.
+
+Velto posts structured [CloudEvents 1.0](https://github.com/cloudevents/spec/blob/v1.0.2/cloudevents/formats/json-format.md) JSON. Event types are `co.varell.velto.alert.fired`, `co.varell.velto.alert.resolved`, and `co.varell.velto.destination.test`. Deduplicate by `source` and `id`. Correlate fire and resolution by `source` and `subject`. Each alert includes its name and severity, plus any target or label fields you select. Velto stores webhook URLs and bearer tokens in Keychain and blocks redirects.
+
+Velto needs two fresh successful polls after startup, sleep, a failed poll, or a network pause before routing a transition. It skips automatic events older than 60 seconds, limits each destination to 10 attempts per minute, and applies a 60-second cooldown to repeated automatic events of the same kind for the same alert and destination. You can opt into one retry on HTTP 503 using the original event ID.
+
+**Pause Event Delivery** in the menu bar's right-click menu stops queued sends. The last 200 routing outcomes are stored locally. **Delivered** means the receiver returned HTTP 2xx. Your workflow reports its own outcome, and a subsequent monitoring observation confirms recovery.
+
 ## Shortcuts and quick actions
 
 - **Right-click** (or Control-click) the menu bar icon for Check Now, Snooze All Firing, Pause Notifications, Open Velto, Add Source, Settings and Quit.
@@ -173,7 +185,7 @@ Velto notifies when an alert starts firing. Settings → Notifications tunes wha
 - The menu's bottom rows: **Check Now** (⌘R), **Notifications** (pause, snooze all firing, notification settings), **Open Velto** (⌘O), **Settings…** (⌘,) and **Quit Velto** (⌘Q).
 - Right-click the menu's header for **Add Source…** (⌘N works anywhere in the menu) and **Open Dashboard**.
 - In the menu: **←** goes back, **Esc** closes it. The slider icon on a source page opens its editor.
-- In the window: **⌘1** to **⌘4** switch pages, **⌘N** adds a source, **⌘F** searches alerts and history, **⌘[** goes back from a source.
+- In the window: **⌘1** to **⌘5** switch pages, **⌘N** adds a source, **⌘F** searches alerts and history, **⌘[** goes back from a source.
 - Settings → General → **Show count in the menu bar** off leaves only the icon.
 
 ## Managing sources
@@ -245,7 +257,7 @@ velto doctor                      # paths, sources and their last errors
 
 ### Changing things from the terminal
 
-Everything you can do in the app works from `velto` too. The CLI sends each change to the Velto app, which makes it exactly as a click would (and starts in the background if it isn't running), so the menu, notifications and the CLI never disagree. Secrets go to the Keychain through the app, never into the config file or your shell history.
+Use `velto` to manage sources, snoozes, silences, and settings. The CLI sends changes to the app and starts it in the background if needed. Manage routing rules and destinations in the Mac app. The app stores source and webhook secrets in Keychain.
 
 ```bash
 velto snooze DiskSpaceLow --for 4h            # every alert with this name in its source

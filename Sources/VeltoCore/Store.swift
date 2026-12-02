@@ -14,6 +14,8 @@ public enum Store {
     public static var snapshotURL: URL { directory.appendingPathComponent("snapshot.json") }
     public static var historyURL: URL { directory.appendingPathComponent("history.jsonl") }
     public static var stateURL: URL { directory.appendingPathComponent("state.json") }
+    private static var routingURL: URL { directory.appendingPathComponent("routing.json") }
+    private static var deliveriesURL: URL { directory.appendingPathComponent("deliveries.json") }
     /// Claude plan limits, written by `velto statusline` and read by the Claude plan source.
     public static var claudeUsageURL: URL { directory.appendingPathComponent("claude-usage.json") }
     /// What Velto wrote to `statusLine` in Claude Code's settings, and what was there before.
@@ -43,6 +45,23 @@ public enum Store {
     }
 
     public static func save(_ state: AppState) throws { try write(state, to: stateURL) }
+
+    public static func loadRouting() throws -> RoutingSettings {
+        try read(RoutingSettings.self, from: routingURL) ?? RoutingSettings()
+    }
+
+    public static func save(_ settings: RoutingSettings) throws { try write(settings, to: routingURL) }
+
+    public static func loadDeliveries() throws -> [DeliveryRecord] {
+        try read([DeliveryRecord].self, from: deliveriesURL) ?? []
+    }
+
+    public static func save(_ deliveries: [DeliveryRecord]) throws { try write(deliveries, to: deliveriesURL) }
+
+    private static func read<T: Decodable>(_ type: T.Type, from url: URL) throws -> T? {
+        do { return try decoder.decode(type, from: Data(contentsOf: url)) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return nil }
+    }
 
     /// Atomic replace, so a status line reading mid-write sees the old file or the new one, never half.
     /// Owner-only permissions: the config names internal hosts even though it holds no secrets.

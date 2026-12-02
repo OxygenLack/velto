@@ -4,36 +4,8 @@ public enum SourceKind: String, Codable, CaseIterable, Sendable {
     // New kinds go at the end: the raw values are what config.json stores.
     case prometheus, mimir, grafana, alertmanager, probes, thisMac, statuspage, uptimeKuma, gatus, healthchecks, pagerduty, docker, githubActions, gitlab, loki, chatGPTPlan, claudePlan
 
-    public var label: String {
-        switch self {
-        case .prometheus: "Prometheus"
-        case .mimir: "Grafana Mimir"
-        case .grafana: "Grafana Alerting"
-        case .alertmanager: "Alertmanager"
-        case .probes: "Probes"
-        case .thisMac: "This Mac"
-        case .statuspage: "Status page"
-        case .uptimeKuma: "Uptime Kuma"
-        case .gatus: "Gatus"
-        case .healthchecks: "Healthchecks.io"
-        case .pagerduty: "PagerDuty"
-        case .docker: "Docker"
-        case .githubActions: "GitHub Actions"
-        case .gitlab: "GitLab"
-        case .loki: "Grafana Loki"
-        case .chatGPTPlan: "ChatGPT plan"
-        case .claudePlan: "Claude plan"
-        }
-    }
-
     /// AI subscription limits: one warn/crit setting for every window.
     public var isPlan: Bool { self == .chatGPTPlan || self == .claudePlan }
-
-    /// Kinds that answer the Alertmanager v2 API, where Velto can create silences.
-    public var canSilence: Bool { self == .grafana || self == .alertmanager }
-
-    /// Kinds that send `X-Scope-OrgID`: Mimir's and Loki's rulers and Mimir's (or Cortex's) Alertmanager.
-    public var usesTenant: Bool { self == .mimir || self == .loki || self == .alertmanager }
 }
 
 public enum AuthMethod: String, Codable, CaseIterable, Sendable {

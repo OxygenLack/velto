@@ -5,6 +5,7 @@ import Foundation
 public struct GitLab: RepoHost {
     public init() {}
     public var kind: SourceKind { .gitlab }
+    public var label: String { "GitLab" }
     public var group: IntegrationGroup { .ci }
     public var defaultURL: String? { "https://gitlab.com" }
     public var urlPrompt: String { "https://gitlab.com" }

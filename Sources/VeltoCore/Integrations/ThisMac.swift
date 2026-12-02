@@ -6,6 +6,7 @@ import IOKit.ps
 public struct ThisMac: Integration {
     public init() {}
     public var kind: SourceKind { .thisMac }
+    public var label: String { "This Mac" }
     public var group: IntegrationGroup { .local }
     public var needsURL: Bool { false }
     public var checksOnly: Bool { true }

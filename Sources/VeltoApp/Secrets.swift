@@ -36,7 +36,7 @@ enum Secrets {
     static func delete(_ id: UUID) { SecItemDelete(query(id) as CFDictionary) }
 
     static func credentials(for source: Source) async throws -> Credentials {
-        let names = environmentNames(for: source.kind)
+        let names = source.kind.integration.credentialEnvironment
         switch source.auth {
         case .none: return Credentials()
         case .bearer, .apiKey:
@@ -48,15 +48,6 @@ enum Secrets {
             let user = source.username.isEmpty ? await environment(names.user) : nil
             return Credentials(password: password, username: user)
         case .command: return Credentials(token: try await run(source.tokenCommand))
-        }
-    }
-
-    /// Fallback variables, the same ones `mimirtool` and `logcli` use, so a source needs no Keychain entry.
-    private static func environmentNames(for kind: SourceKind) -> (secret: String?, user: String?) {
-        switch kind {
-        case .mimir: ("MIMIR_API_KEY", "MIMIR_API_USER")
-        case .loki: ("LOKI_PASSWORD", "LOKI_USERNAME")
-        default: (nil, nil)
         }
     }
 

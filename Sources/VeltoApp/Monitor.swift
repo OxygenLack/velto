@@ -34,6 +34,7 @@ final class Monitor: ObservableObject {
     var onReminders: (([(source: SourceSnapshot, alert: Alert)]) -> Void)?
     /// Sources that went unreachable for two checks in a row, and ones that came back.
     var onOutages: ((_ down: [SourceSnapshot], _ up: [SourceSnapshot]) -> Void)?
+    var onInfrastructureEvents: (([InfrastructureEvent]) -> Void)?
 
     private var timer: Timer?
     private var pendingRefresh: Task<Void, Never>?
@@ -50,6 +51,8 @@ final class Monitor: ObservableObject {
     /// When each source's last check started. Not `lastAttempt`: a paused source never gets one, and
     /// would otherwise be retried on every tick.
     private var lastPolled: [UUID: Date] = [:]
+    private var eventBaselines: [UUID: Date] = [:]
+    private var eventGeneration = UUID()
 
     init() {
         var saved: Config?
@@ -103,6 +106,7 @@ final class Monitor: ObservableObject {
     private func check(_ sources: [Source]) {
         guard !sources.isEmpty else { return }
         let started = Date()
+        let generation = eventGeneration
         for source in sources { lastPolled[source.id] = started }
         isRefreshing = true
         Task {
@@ -124,7 +128,7 @@ final class Monitor: ObservableObject {
                 for await (id, result) in group { results[id] = result }
                 return results
             }
-            apply(results, at: Date())
+            apply(results, polled: sources, started: started, generation: generation, at: Date())
             isRefreshing = false
             if refreshQueued { refreshQueued = false; refresh() }
         }
@@ -147,20 +151,54 @@ final class Monitor: ObservableObject {
         }
     }
 
-    private func apply(_ results: [UUID: Outcome], at now: Date) {
+    func resetEventBaselines() {
+        eventBaselines.removeAll()
+        eventGeneration = UUID()
+    }
+
+    func isCurrent(_ event: InfrastructureEvent, at now: Date) -> Bool {
+        guard let baseline = eventBaselines[event.sourceID], event.at >= baseline,
+              let source = config.sources.first(where: { $0.id == event.sourceID && $0.isActive }),
+              let current = snapshot.sources.first(where: { $0.id == event.sourceID }),
+              InfrastructureEvent.isFresh(current, maximumGap: eventGap(for: source), at: now) else { return false }
+        return current.alerts.contains { $0.id == event.alert.id } == (event.kind == .fired)
+    }
+
+    private func eventGap(for source: Source) -> TimeInterval { max(120, TimeInterval(config.interval(for: source)) * 3) }
+
+    private func apply(_ results: [UUID: Outcome], polled: [Source], started pollStarted: Date, generation: UUID, at now: Date) {
         var started: [(source: SourceSnapshot, alert: Alert)] = []
         var ended: [(source: SourceSnapshot, alert: Alert)] = []
         var checked: [SourceSnapshot] = []
+        var events: [InfrastructureEvent] = []
         for index in snapshot.sources.indices {
-            guard let outcome = results[snapshot.sources[index].id] else { continue } // added mid-check
+            let previous = snapshot.sources[index]
+            guard let outcome = results[previous.id],
+                  let requested = polled.first(where: { $0.id == previous.id }),
+                  let current = config.sources.first(where: { $0.id == previous.id }),
+                  !connectionChanged(requested, current) else { continue }
             guard case .checked(let result) = outcome else {
                 if case .paused(let reason) = outcome { snapshot.sources[index].pausedReason = reason }
+                eventBaselines[previous.id] = nil
                 continue
             }
             snapshot.sources[index].pausedReason = nil
             let merged = SnapshotMerge.merge(previous: snapshot.sources[index], result: result, now: now)
             snapshot.sources[index] = merged.source
-            if case .success = result { Snooze.endResolved(&config.mutes, source: merged.source) }
+            if case .success = result {
+                Snooze.endResolved(&config.mutes, source: merged.source)
+                let gap = eventGap(for: current)
+                if generation == eventGeneration, (0...60).contains(now.timeIntervalSince(pollStarted)) {
+                    let hasBaseline = eventBaselines[previous.id] != nil
+                    let established = hasBaseline && InfrastructureEvent.isFresh(previous, maximumGap: gap, at: now)
+                    events += InfrastructureEvent.transitions(from: previous, to: merged, hasLiveBaseline: hasBaseline, maximumGap: gap, at: now)
+                    if !established { eventBaselines[previous.id] = now }
+                } else if generation == eventGeneration {
+                    eventBaselines[previous.id] = nil
+                }
+            } else {
+                eventBaselines[previous.id] = nil
+            }
             started += merged.started.map { (merged.source, $0) }
             ended += merged.ended.map { (merged.source, $0) }
             checked.append(merged.source)
@@ -171,6 +209,7 @@ final class Monitor: ObservableObject {
         applyMutes(now: now)
         record(started: started, ended: ended, now: now)
         save()
+        if !events.isEmpty { onInfrastructureEvents?(events) }
         if !ended.isEmpty { onEndedAlerts?(ended) }
         // Every rule here silences notifications only; the counts above already stand.
         let config = config
@@ -351,6 +390,7 @@ final class Monitor: ObservableObject {
                 // Alerts from the old URL must not show up as if they came from the new one.
                 snapshot.sources[index] = SourceSnapshot(source: source)
                 let id = source.id
+                eventBaselines[id] = nil
                 Task { await DefaultBranchCache.shared.clear(id) }
             }
         }
@@ -384,7 +424,10 @@ final class Monitor: ObservableObject {
     /// Sources still being filled in stay out of the snapshot: a half-typed URL is not "offline".
     private func reconcile() {
         snapshot.refreshSeconds = config.shortestInterval
-        snapshot.sources = config.sources.filter(\.isActive).map { source in
+        let active = config.sources.filter(\.isActive)
+        let ids = Set(active.map(\.id))
+        eventBaselines = eventBaselines.filter { ids.contains($0.key) }
+        snapshot.sources = active.map { source in
             guard var existing = snapshot.sources.first(where: { $0.id == source.id }) else { return SourceSnapshot(source: source) }
             existing.name = source.displayName
             existing.kind = source.kind

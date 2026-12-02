@@ -4,6 +4,7 @@ import Foundation
 public struct PagerDuty: Integration {
     public init() {}
     public var kind: SourceKind { .pagerduty }
+    public var label: String { "PagerDuty" }
     public var group: IntegrationGroup { .incidents }
     public var defaultURL: String? { "https://api.pagerduty.com" }
     public var urlPrompt: String { "https://api.pagerduty.com" }
@@ -32,8 +33,8 @@ public struct PagerDuty: Integration {
     }
 
     public func fetch(_ source: Source, credentials: Credentials) async throws -> SourceResult {
-        guard let url = endpoint(for: source) else { throw FetchError.invalidURL }
-        return SourceResult(alerts: try Self.parse(try await Fetcher.send(source.request(for: url, credentials: credentials), for: source)))
+        let data = try await fetchEndpoint(for: source, credentials: credentials)
+        return SourceResult(alerts: try Self.parse(data))
     }
 
     private struct Response: Decodable {

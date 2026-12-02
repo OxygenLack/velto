@@ -6,6 +6,7 @@ import VeltoCore
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let monitor = Monitor()
+    private let eventRouter = EventRouter()
     private let router = MenuRouter()
     private let notifier = Notifier()
     private var statusItem: NSStatusItem!
@@ -33,6 +34,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         installMainMenu()
+
+        // Moving Velto.app breaks a Claude Code status line that runs its old CLI path: follow the move.
+        let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/velto").path
+        if FileManager.default.isExecutableFile(atPath: helper) { _ = try? ClaudeSettings.repairMoved(veltoPath: helper) }
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.image = Theme.menuBarColorImage
@@ -70,6 +75,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         monitor.onEndedAlerts = { [weak self] alerts in self?.notifier.withdraw(alerts) }
         monitor.onReminders = { [weak self] alerts in self?.notifier.postReminders(alerts) }
         monitor.onOutages = { [weak self] down, up in self?.notifier.postOutages(down: down, up: up) }
+        monitor.onInfrastructureEvents = { [weak self] events in self?.eventRouter.receive(events) }
+        eventRouter.isCurrent = { [weak self] event, now in self?.monitor.isCurrent(event, at: now) == true }
         notifier.config = { [weak self] in self?.monitor.config ?? Config() }
         notifier.onOpen = { [weak self] id in self?.showMenu(on: .source(id)) }
         notifier.onPause = { [weak self] until in self?.monitor.pauseNotifications(until: until) }
@@ -90,8 +97,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             Task { @MainActor in self?.monitor.refresh() }
         }
         // Waking from sleep: the cached state is old, check now instead of waiting for the timer.
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.monitor.resetEventBaselines() }
+        }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.monitor.refresh() }
+            Task { @MainActor in
+                self?.monitor.resetEventBaselines()
+                self?.monitor.refresh()
+            }
         }
 
         // Settings toggles for the menu bar count and the global shortcut live in UserDefaults.
@@ -142,6 +155,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func checkNow() { monitor.refresh() }
     @objc private func openWindow() { showWindow(nil, addSource: false) }
     @objc private func addSource() { showWindow(.sources, addSource: true) }
+    @objc private func showRouting() { showWindow(.routing, addSource: false) }
+    @objc private func toggleDeliveryPause() { eventRouter.setPaused(!eventRouter.settings.paused) }
     @objc private func showPane(_ sender: NSMenuItem) { showWindow(Pane.allCases[sender.tag], addSource: false) }
     @objc private func pauseNotifications(_ sender: NSMenuItem) {
         monitor.pauseNotifications(until: sender.tag < 0 ? nil : Snooze.presets()[sender.tag].until)
@@ -163,6 +178,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu.addItem(.separator())
         menu.addItem(withTitle: "Open Velto", action: #selector(openWindow), keyEquivalent: "o").target = self
         menu.addItem(withTitle: "Add Source…", action: #selector(addSource), keyEquivalent: "n").target = self
+        menu.addItem(withTitle: "Routing…", action: #selector(showRouting), keyEquivalent: "").target = self
+        if !eventRouter.settings.destinations.isEmpty {
+            let pause = eventRouter.settings.paused ? "Resume Event Delivery" : "Pause Event Delivery"
+            menu.addItem(withTitle: pause, action: #selector(toggleDeliveryPause), keyEquivalent: "").target = self
+        }
         menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Velto", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -214,7 +234,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let actions = MainWindowActions(
                 showMenu: { [weak self] in self?.showMenu(on: .root) },
                 open: { NSWorkspace.shared.open($0) })
-            let hosting = NSHostingController(rootView: MainView(monitor: monitor, navigation: navigation, notifier: notifier, actions: actions))
+            let hosting = NSHostingController(rootView: MainView(monitor: monitor, navigation: navigation, notifier: notifier,
+                                                                actions: actions, eventRouter: eventRouter))
             let window = NSWindow(contentViewController: hosting)
             // Hidden in the glass title bar, but still what the Window menu and Mission Control show.
             navigation.$pane.sink { [weak window] pane in window?.title = (pane ?? .overview).title }.store(in: &subscriptions)
@@ -280,7 +301,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         let view = NSMenu(title: "View")
         for (index, pane) in Pane.allCases.enumerated() {
-            let item = view.addItem(withTitle: pane.title, action: #selector(showPane(_:)), keyEquivalent: "\(index + 1)")
+            let key = pane == .routing ? "5" : pane == .settings ? "4" : "\(index + 1)"
+            let item = view.addItem(withTitle: pane.title, action: #selector(showPane(_:)), keyEquivalent: key)
             item.tag = index
             item.target = self
         }

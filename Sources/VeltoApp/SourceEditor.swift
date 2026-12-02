@@ -69,7 +69,7 @@ struct SourceEditor: View {
                             .onSubmit(normalizeURL)
                     }
                 }
-                if source.kind == .prometheus {
+                if source.kind.supportsScrapeTargets {
                     GlassRow(label: "Watch scrape targets", detail: "Adds a \"Targets up\" check: warning when any target is down, critical above 10%") {
                         Toggle("", isOn: $source.watchTargets).toggleStyle(.switch).labelsHidden()
                     }
@@ -174,7 +174,7 @@ struct SourceEditor: View {
 
             }
 
-            if source.kind == .prometheus || source.kind == .mimir {
+            if source.kind.supportsPinnedQueries {
                 GlassSection(title: "Pinned queries",
                              footer: "Instant PromQL queries checked with every refresh. A value past a threshold counts as firing; no data is never shown as healthy.") {
                     ForEach($source.queries) { $query in

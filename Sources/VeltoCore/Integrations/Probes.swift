@@ -3,6 +3,7 @@ import Foundation
 /// HTTP, TCP, TLS and DNS checks with their own targets.
 struct Probes: Integration {
     var kind: SourceKind { .probes }
+    var label: String { "Probes" }
     var group: IntegrationGroup { .uptime }
     var needsURL: Bool { false }
     var checksOnly: Bool { true }

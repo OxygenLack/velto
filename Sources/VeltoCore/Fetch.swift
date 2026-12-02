@@ -181,11 +181,7 @@ public enum Fetcher {
 
     /// Body and status of any answer, so callers can read an error body. Transport failures throw.
     public static func exchange(_ request: URLRequest, for source: Source) async throws -> (Data, Int) {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 10
-        configuration.timeoutIntervalForResource = 20
-        let delegate = source.skipTLSVerify ? TrustAllDelegate() : nil
-        let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+        let session = session(for: source)
         defer { session.finishTasksAndInvalidate() }
         let data: Data, response: URLResponse
         do {
@@ -197,6 +193,30 @@ public enum Fetcher {
         catch let error as URLError { throw FetchError.transport(message(for: error)) }
         guard let http = response as? HTTPURLResponse else { throw FetchError.unexpectedResponse }
         return (data, http.statusCode)
+    }
+
+    /// Status of an answer, decided on its headers: the body is never read, so an answer that streams or
+    /// downloads slowly counts as soon as its status line is in. Transport failures throw.
+    public static func status(_ request: URLRequest, for source: Source) async throws -> Int {
+        let session = session(for: source)
+        defer { session.invalidateAndCancel() }
+        let response: URLResponse
+        do {
+            let (bytes, answer) = try await session.bytes(for: request)
+            bytes.task.cancel()
+            response = answer
+        }
+        catch let error as URLError { throw FetchError.transport(message(for: error)) }
+        guard let http = response as? HTTPURLResponse else { throw FetchError.unexpectedResponse }
+        return http.statusCode
+    }
+
+    private static func session(for source: Source) -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 10
+        configuration.timeoutIntervalForResource = 20
+        let delegate = source.skipTLSVerify ? TrustAllDelegate() : nil
+        return URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
     }
 
     /// The most a source may answer with. A real alert list is far smaller; past this a broken or hostile

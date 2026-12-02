@@ -174,7 +174,7 @@ public enum ProbeRunner {
         let source = Source(kind: .probes, skipTLSVerify: skipTLSVerify)
         let start = Date()
         do {
-            let (_, status) = try await Fetcher.exchange(request, for: source)
+            let status = try await Fetcher.status(request, for: source)
             let ms = Int(Date().timeIntervalSince(start) * 1000)
             return probe.check(probe.statusIsUp(status) ? .ok : .crit, "\(status) · \(ms) ms", value: Double(status))
         } catch {

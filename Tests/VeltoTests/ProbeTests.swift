@@ -85,4 +85,14 @@ extension ProbeTests {
         #expect(Probe.hostAndPort("https://h:8443", defaultPort: nil)?.port == 8443)
         #expect(Probe.hostAndPort("https://h", defaultPort: nil)?.port == 443)
     }
+
+    @Test("HTTP probe decides on the headers (#107)") func httpProbeHeaders() async {
+        // 200 and a body that never finishes, as from an event stream or a slow download.
+        let stream = bannerListener("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 1000000\r\n\r\npartial", hold: 15)
+        defer { close(stream.fd) }
+        let start = Date()
+        let check = await ProbeRunner.run(Probe(type: .http, target: "http://127.0.0.1:\(stream.port)/events"), skipTLSVerify: false)
+        #expect(check.state == .ok && check.value == 200 && check.display.hasPrefix("200 · "), "\(check.display) \(check.message ?? "")")
+        #expect(Date().timeIntervalSince(start) < 5, "does not wait for the body")
+    }
 }

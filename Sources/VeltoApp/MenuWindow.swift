@@ -11,6 +11,9 @@ final class MenuWindow: NSObject, NSWindowDelegate {
     /// A click on the icon while open first closes the panel through focus loss; this stops the same
     /// click from opening it again.
     private var closedAt = Date.distantPast
+    /// The app that was in front before the panel activated Velto: it gets focus back when the panel
+    /// closes without the user moving elsewhere (Esc, the shortcut or the icon again).
+    private var previousApp: NSRunningApplication?
     private let content: () -> AnyView
     var onClose: () -> Void = {}
     /// Room around the glass for the SwiftUI-drawn shadow.
@@ -48,6 +51,8 @@ final class MenuWindow: NSObject, NSWindowDelegate {
                                   width: width + inset.leading + inset.trailing, height: height), display: true)
         }
         panel.alphaValue = 0
+        let front = NSWorkspace.shared.frontmostApplication
+        previousApp = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : front
         panel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         animate(panel, to: 1, duration: 0.2)
@@ -81,7 +86,24 @@ final class MenuWindow: NSObject, NSWindowDelegate {
         closedAt = Date()
         onClose()
         // Closing is faster than opening: the system is responding, not the user deciding.
-        animate(panel, to: 0, duration: 0.12) { MainActor.assumeIsolated { panel.orderOut(nil) } }
+        animate(panel, to: 0, duration: 0.12) { [weak self] in
+            MainActor.assumeIsolated {
+                panel.orderOut(nil)
+                self?.returnActivation(closing: panel)
+            }
+        }
+    }
+
+    /// An accessory app stays active with no window after its last one is ordered out, so keystrokes would
+    /// go nowhere. Checked after the panel is gone: if the user clicked another app, Velto is no longer
+    /// active; if an action opened one of Velto's windows, that window stays in front.
+    private func returnActivation(closing panel: NSWindow) {
+        let previous = previousApp
+        previousApp = nil
+        guard NSApp.isActive, self.panel == nil else { return }
+        let otherWindow = NSApp.windows.contains { $0 !== panel && $0.isVisible && !$0.className.contains("StatusBar") }
+        guard !otherWindow else { return }
+        if let previous, !previous.isTerminated { previous.activate(options: []) } else { NSApp.hide(nil) }
     }
 
     func windowDidResignKey(_ notification: Notification) { close() }

@@ -163,6 +163,25 @@ extension PinnedQuery.Unit {
     }
 }
 
+extension PinnedQuery {
+    /// A threshold as an editor field shows it: every digit kept (`0.999`, `12.345`), unlike the rounded
+    /// display format, so showing a value never changes it.
+    public static func thresholdText(_ value: Double?) -> String {
+        guard let value else { return "" }
+        if value == value.rounded(), abs(value) < 1e15 { return String(Int64(value)) }
+        return "\(value)"
+    }
+
+    /// What a threshold field's text stores: `current` itself while the text is still what the field was
+    /// filled with, nil when empty, the parsed number otherwise, `current` when the text does not parse.
+    public static func threshold(from text: String, current: Double?) -> Double? {
+        if text == thresholdText(current) { return current }
+        let trimmed = text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
+        if trimmed.isEmpty { return nil }
+        return Double(trimmed) ?? current
+    }
+}
+
 /// What one check of a source produced.
 public struct SourceResult: Sendable {
     public var alerts: [Alert]

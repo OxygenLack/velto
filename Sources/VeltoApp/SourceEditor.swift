@@ -766,19 +766,21 @@ private struct MetricRow: View {
 }
 
 /// An optional number. Keeps its own text so "0." survives while typing; empty means no threshold.
+/// The text is seeded with every digit of the value, so opening an editor never rounds a threshold (#47).
 private struct ThresholdField: View {
     @Binding var value: Double?
-    @State private var text = ""
+    @State private var text: String
+
+    init(value: Binding<Double?>) {
+        _value = value
+        _text = State(initialValue: PinnedQuery.thresholdText(value.wrappedValue))
+    }
 
     var body: some View {
         TextField("", text: $text, prompt: Text("–"))
             .glassField()
             .frame(width: 70)
-            .onAppear { text = value.map { PinnedQuery.Unit.none.format($0) } ?? "" }
-            .onChange(of: text) { new in
-                let trimmed = new.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
-                if trimmed.isEmpty { value = nil } else if let parsed = Double(trimmed) { value = parsed }
-            }
+            .onChange(of: text) { new in value = PinnedQuery.threshold(from: new, current: value) }
     }
 }
 

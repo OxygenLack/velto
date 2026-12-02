@@ -166,6 +166,15 @@ extension CoreTests {
         #expect(Format.duration(1e30) == Format.duration(.infinity) && !Format.duration(.nan).isEmpty, "durations clamp")
     }
 
+    @Test("#47: showing a threshold in the editor keeps every digit") func thresholdRoundTrip() {
+        for value in [12.345, 0.999, 0.001, 150.5, 80, 5_000_000_000, -0.25] {
+            let shown = PinnedQuery.thresholdText(value)
+            #expect(PinnedQuery.threshold(from: shown, current: value) == value && Double(shown) == value, "\(value) shown as \(shown)")
+        }
+        #expect(PinnedQuery.thresholdText(12.345) == "12.345" && PinnedQuery.thresholdText(80) == "80" && PinnedQuery.thresholdText(nil) == "")
+        #expect(PinnedQuery.threshold(from: "", current: 3) == nil && PinnedQuery.threshold(from: "1,5", current: 3) == 1.5, "typing still edits")
+    }
+
     @Test("Paused source with a cached breach renders (#8)") func pausedBreach() {
         var paused = SourceSnapshot(source: prod, lastAttempt: now.addingTimeInterval(-10), lastSuccess: now.addingTimeInterval(-10),
                                     checks: [Check(id: "q", name: "Lowest disk free", display: "3 %", state: .crit)])

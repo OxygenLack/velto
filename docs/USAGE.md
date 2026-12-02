@@ -139,7 +139,7 @@ Setup takes a click when the CLI is signed in: with `gh` logged in, **Add Source
 - **Rate limits:** after the first check, Velto makes one request per repository per check. Ten repositories at the default 30 seconds is 1,200 requests an hour, inside GitHub's 5,000. When a server answers 429, or 403 with the limit used up, the source shows `Rate limited until 14:05` and is not checked again before that time (Retry-After or x-ratelimit-reset, at most an hour).
 - **Self-hosted:** for GitHub Enterprise set the URL to `https://<host>/api/v3`; for self-hosted GitLab use its address.
 
-A repository that can't be read (renamed, no access) shows as an unknown check with the reason; the other repositories keep working.
+A repository that can't be read (renamed, no access) shows as an unknown check with the reason; the other repositories keep working. When every repository fails with the same error (a rate limit, 403, 5xx), the source shows as offline and keeps its last alerts instead of resolving them.
 
 ## Alert context
 

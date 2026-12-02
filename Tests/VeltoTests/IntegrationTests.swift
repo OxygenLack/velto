@@ -398,6 +398,30 @@ extension IntegrationTests {
         }
     }
 
+    @Test("A CI source with every repo failing alike goes offline (#3)") func ciAllFailed() async throws {
+        let source = Source(kind: .githubActions, url: "https://api.github.com", repos: ["o/a@main", "o/b@main"])
+        for failure in [FetchError.http(429), .http(403), .http(502), .unexpectedResponse] {
+            do {
+                _ = try await CI.collect(source) { _, _ in throw failure }
+                Issue.record("every repo failing with \(failure) must throw")
+            } catch {
+                #expect(error as? FetchError == failure, "the shared error is the source's error: \(error)")
+            }
+        }
+        let soon = now.addingTimeInterval(60), later = now.addingTimeInterval(300)
+        do {
+            _ = try await CI.collect(source) { path, _ in throw FetchError.rateLimited(until: path == "o/a" ? soon : later) }
+            Issue.record("every repo rate-limited must throw")
+        } catch {
+            #expect(error as? FetchError == .rateLimited(until: later), "waits for the latest reset: \(error)")
+        }
+        let partial = try await CI.collect(source) { path, _ in
+            guard path == "o/b" else { throw FetchError.http(429) }
+            return []
+        }
+        #expect(partial.checks.map(\.state) == [.unknown] && partial.checks.first?.message?.hasPrefix("o/a") == true, "one failing repo is an unknown check")
+    }
+
     /// Reaches real hosts on the internet, so it only runs with `VELTO_NET=1 swift test`.
     @Test("Live probes and status page presets", .enabled(if: ProcessInfo.processInfo.environment["VELTO_NET"] != nil))
     func network() async {

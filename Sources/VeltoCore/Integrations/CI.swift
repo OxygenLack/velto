@@ -92,8 +92,8 @@ public actor DefaultBranchCache {
 
 enum CI {
     /// Checks every repo at once. A failing repo becomes an unknown check named after it, so one bad repo
-    /// never takes the source offline; only when every repo fails with the same transport or 401 error is
-    /// the whole source unreachable.
+    /// never takes the source offline. When every repo fails with the same error (any kind: 403, 429, 5xx,
+    /// transport), or every repo is rate-limited, the whole source is unreachable and keeps its cached alerts.
     static func collect(_ source: Source, check: @escaping @Sendable (_ path: String, _ branch: String?) async throws -> [Alert]) async throws -> SourceResult {
         let repos = source.repos.compactMap(CIRepo.parse)
         let results = await withTaskGroup(of: (Int, Result<[Alert], Error>).self) { group in
@@ -111,11 +111,11 @@ enum CI {
             if case .failure(let error) = result { return error as? FetchError ?? .transport(error.localizedDescription) }
             return nil
         }
-        if !repos.isEmpty, errors.count == repos.count, let first = errors.first, errors.allSatisfy({ $0 == first }) {
-            switch first {
-            case .transport, .http(401): throw first
-            default: break
-            }
+        if !repos.isEmpty, errors.count == repos.count, let first = errors.first {
+            // One token, one limit: the source waits for the latest reset of its repos.
+            let limits = errors.compactMap { error -> Date? in if case .rateLimited(let until) = error { until } else { nil } }
+            if limits.count == errors.count, let latest = limits.max() { throw FetchError.rateLimited(until: latest) }
+            if errors.allSatisfy({ $0 == first }) { throw first }
         }
         var alerts: [Alert] = []
         var checks: [Check] = []

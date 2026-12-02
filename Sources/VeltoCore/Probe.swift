@@ -72,6 +72,18 @@ public struct Probe: Codable, Identifiable, Hashable, Sendable {
         daysLeft < critDays ? .crit : daysLeft < warnDays ? .warn : .ok
     }
 
+    /// The TLS check from the leaf's expiry and the trust result. An expired certificate also fails trust,
+    /// so expiry is judged first: otherwise it would only ever show as "untrusted".
+    public func tlsCheck(expiry: Date?, trustError: String?, now: Date) -> Check {
+        let days = expiry.map { Int(($0.timeIntervalSince(now) / 86400).rounded(.down)) }
+        if let expiry, let days, days < 0 {
+            return check(.crit, "expired", value: Double(days), message: "Expired on \(expiry.formatted(date: .abbreviated, time: .shortened))")
+        }
+        if let trustError { return check(.crit, "untrusted", message: trustError) }
+        guard let days else { return check(.unknown, "unreadable", message: "Could not read the certificate's expiry date") }
+        return check(tlsState(daysLeft: days), days == 1 ? "1 day" : "\(days) days", value: Double(days))
+    }
+
     /// "host:port" with an optional scheme or IPv6 brackets. `defaultPort` fills in a bare host.
     public static func hostAndPort(_ value: String, defaultPort: UInt16?) -> (host: String, port: UInt16)? {
         var text = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -220,15 +232,11 @@ public enum ProbeRunner {
         request.httpMethod = "HEAD"
         _ = try? await session.data(for: request) // cancelled on purpose once the certificate is in hand
         guard let trust = capture.trust else { return probe.check(.crit, "no TLS", message: "No TLS handshake with \(host):\(port)") }
-        if !skipTLSVerify, !SecTrustEvaluateWithError(trust, nil) {
-            return probe.check(.crit, "untrusted", message: "The certificate chain is not trusted")
-        }
-        guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate], let leaf = chain.first,
-              let expiry = notAfter(leaf) else {
-            return probe.check(.unknown, "unreadable", message: "Could not read the certificate's expiry date")
-        }
-        let days = Int((expiry.timeIntervalSince(now) / 86400).rounded(.down))
-        return probe.check(probe.tlsState(daysLeft: days), days < 0 ? "expired" : days == 1 ? "1 day" : "\(days) days", value: Double(days))
+        let expiry = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first.flatMap(notAfter)
+        var error: CFError?
+        let trustError = skipTLSVerify || SecTrustEvaluateWithError(trust, &error)
+            ? nil : error.map { ($0 as Error).localizedDescription } ?? "The certificate chain is not trusted"
+        return probe.tlsCheck(expiry: expiry, trustError: trustError, now: now)
     }
 
     static func notAfter(_ certificate: SecCertificate) -> Date? {

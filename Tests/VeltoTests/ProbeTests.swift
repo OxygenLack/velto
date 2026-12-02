@@ -85,4 +85,17 @@ extension ProbeTests {
         #expect(Probe.hostAndPort("https://h:8443", defaultPort: nil)?.port == 8443)
         #expect(Probe.hostAndPort("https://h", defaultPort: nil)?.port == 443)
     }
+
+    @Test("TLS probe says expired before untrusted (#37)") func tlsExpiredFirst() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let probe = Probe(type: .tls, target: "example.com")
+        let expired = probe.tlsCheck(expiry: now.addingTimeInterval(-3 * 86400), trustError: "“example.com” certificate is expired", now: now)
+        #expect(expired.state == .crit && expired.display == "expired" && expired.value == -3, "expired leaf plus failed trust: \(expired.display)")
+        let untrusted = probe.tlsCheck(expiry: now.addingTimeInterval(40 * 86400), trustError: "“example.com” certificate name does not match input", now: now)
+        #expect(untrusted.state == .crit && untrusted.display == "untrusted" && untrusted.message == "“example.com” certificate name does not match input", "trust error shown")
+        #expect(probe.tlsCheck(expiry: now.addingTimeInterval(40 * 86400), trustError: nil, now: now).display == "40 days")
+        #expect(probe.tlsCheck(expiry: now.addingTimeInterval(1.5 * 86400), trustError: nil, now: now).display == "1 day")
+        #expect(probe.tlsCheck(expiry: nil, trustError: nil, now: now).state == .unknown)
+        #expect(probe.tlsCheck(expiry: nil, trustError: "x", now: now).display == "untrusted")
+    }
 }

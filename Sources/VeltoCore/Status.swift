@@ -85,6 +85,17 @@ public struct Status: Equatable, Sendable {
         }
     }
 
+    /// `velto status` exit code: 0 healthy, 1 firing or partly offline, 2 offline, 3 unknown (app not running,
+    /// stale, still loading, a check without data, paused or no sources).
+    public var exitCode: Int32 {
+        switch health {
+        case .healthy: 0
+        case .firing, .partial: 1
+        case .offline: 2
+        case .unavailable, .unconfigured, .loading, .stale, .unverified, .paused: 3
+        }
+    }
+
     /// The menu-bar text next to the mark. Empty when healthy: the tool should feel invisible then.
     public var compact: String {
         switch health {

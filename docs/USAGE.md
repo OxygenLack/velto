@@ -279,6 +279,17 @@ velto doctor                      # paths, sources and their last errors
 
 `--json` and `--no-color` work where they make sense; `NO_COLOR` is honored.
 
+`velto status --format plain` prints the firing count for scripts, or `?` when the count can't be trusted: the app isn't running, the snapshot is stale, the first check is still running, sources are offline (or partly offline with nothing firing), a check returned no data, every source is paused or none is set up. `0` always means checked and healthy. `velto status` (default, `plain` and `json` formats) exits with the health:
+
+| Exit | Meaning |
+|---|---|
+| 0 | healthy |
+| 1 | firing, or firing with some sources offline |
+| 2 | every source offline |
+| 3 | unknown: app not running, stale, still loading, a check without data, paused or no sources |
+
+The `starship`, `waybar` and `xbar` formats always exit 0, as does `velto statusline`. `velto refresh` exits 1 when no new check arrived within 15 seconds.
+
 ### Changing things from the terminal
 
 Use `velto` to manage sources, snoozes, silences, and settings. The CLI sends changes to the app and starts it in the background if needed. Manage routing rules and destinations in the Mac app. The app stores source and webhook secrets in Keychain.

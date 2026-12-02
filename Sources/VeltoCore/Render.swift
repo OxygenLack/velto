@@ -167,7 +167,16 @@ public enum Render {
 
     // MARK: Status lines
 
-    public static func plain(_ snapshot: Snapshot?, now: Date = Date()) -> String { "\(Status(snapshot: snapshot, now: now).firing)" }
+    /// `velto status --format plain`: the firing count, or `?` when it can't be trusted (no snapshot, stale,
+    /// still loading, offline, unverified, paused or no sources), so `0` always means verified healthy.
+    public static func plain(_ snapshot: Snapshot?, now: Date = Date()) -> String {
+        let status = Status(snapshot: snapshot, now: now)
+        switch status.health {
+        case .healthy, .firing: return "\(status.firing)"
+        case .partial: return status.firing > 0 ? "\(status.firing)" : "?"
+        case .unavailable, .unconfigured, .loading, .stale, .offline, .unverified, .paused: return "?"
+        }
+    }
 
     /// Starship: nothing when healthy, so the segment disappears; otherwise the compact count.
     public static func starship(_ snapshot: Snapshot?, now: Date = Date()) -> String { Status(snapshot: snapshot, now: now).compact }

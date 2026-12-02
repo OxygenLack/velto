@@ -108,6 +108,15 @@ import Testing
 
         #expect(Render.starship(snapshot([ok(prod)]), now: now) == "", "starship hides when healthy")
         #expect(Render.plain(snap, now: now) == "2", "plain count")
+        #expect(Render.plain(nil, now: now) == "?", "plain without a snapshot is not 0")
+        #expect(Render.plain(snapshot([ok(prod)], checked: -600), now: now) == "?", "plain stale is not 0")
+        #expect(Render.plain(snapshot([failed(prod)]), now: now) == "?", "plain offline is not 0")
+        #expect(Render.plain(snapshot([ok(prod), failed(lab)]), now: now) == "?", "plain partly offline with nothing firing is not 0")
+        #expect(Render.plain(snapshot([ok(prod)]), now: now) == "0", "plain healthy and verified is 0")
+        #expect(Status(snapshot: snapshot([ok(prod)]), now: now).exitCode == 0, "exit 0 when healthy")
+        #expect(Status(snapshot: snap, now: now).exitCode == 1, "exit 1 when firing")
+        #expect(Status(snapshot: snapshot([failed(prod)]), now: now).exitCode == 2, "exit 2 when offline")
+        #expect(Status(snapshot: nil, now: now).exitCode == 3 && Status(snapshot: snapshot([ok(prod)], checked: -600), now: now).exitCode == 3, "exit 3 when unknown")
 
         let waybar = try JSONSerialization.jsonObject(with: Data(Render.waybar(snap, now: now).utf8)) as? [String: String]
         #expect(waybar?["class"] == "partial" && waybar?["text"] == "2!", "waybar json")

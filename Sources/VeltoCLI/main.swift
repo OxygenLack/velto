@@ -121,6 +121,9 @@ case "status":
     case "xbar": print(Render.xbar(snapshot, cli: executablePath()))
     default: fail("unknown format \"\(format)\"")
     }
+    // Status bars (starship, waybar, xbar) may hide a failing command's output, so only the formats meant for
+    // scripts carry the health in the exit code.
+    if ["default", "plain", "json"].contains(format) { exit(Status(snapshot: snapshot).exitCode) }
 
 case "alerts":
     let source = option("--source")
@@ -173,12 +176,14 @@ case "refresh":
     // Sources time out after 10 s, so 15 s covers a full check; past that, show what is there.
     let deadline = Date().addingTimeInterval(15)
     var fresh = snapshot
+    var checked = false
     while Date() < deadline {
         Thread.sleep(forTimeInterval: 0.25)
         fresh = Store.loadSnapshot()
-        if let at = fresh?.checkedAt, at != before { break }
+        if let at = fresh?.checkedAt, at != before { checked = true; break }
     }
     print(Render.alerts(fresh, style: style), terminator: "")
+    if !checked { fail("no new check within 15 s · showing the last result") }
 
 case "doctor":
     doctor()

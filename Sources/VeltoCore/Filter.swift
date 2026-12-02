@@ -71,6 +71,20 @@ public enum Snooze {
         return [("1 Hour", now.addingTimeInterval(3600)), ("4 Hours", now.addingTimeInterval(4 * 3600)), ("Until Tomorrow 09:00", nine)]
     }
 
+    /// Adds a menu snooze for one alert, or every alert with its name, until `until`. Replaces only an
+    /// earlier snooze of the same shape: per-alert and label snoozes outlive a name-wide one, and `apply`
+    /// keeps the latest end of all that match.
+    public static func add(_ alert: Alert, in sourceID: UUID, scope: Scope, until: Date, to mutes: inout [Mute]) {
+        mutes.removeAll { mute in
+            guard mute.sourceID == sourceID, mute.alertName == alert.name else { return false }
+            switch scope {
+            case .alert: return mute.alertID == alert.id
+            case .name: return mute.alertID == nil && mute.matchers == nil
+            }
+        }
+        mutes.append(Mute(sourceID: sourceID, alertName: alert.name, alertID: scope == .alert ? alert.id : nil, until: until))
+    }
+
     /// Sets `snoozedUntil` on every alert from the latest unexpired matching mute, and clears it otherwise.
     public static func apply(_ mutes: [Mute], to source: inout SourceSnapshot, now: Date) {
         for index in source.alerts.indices {

@@ -200,8 +200,7 @@ final class Monitor: ObservableObject {
 
     /// Snoozes one alert, or every alert with its name in that source, until `until`. Local only.
     func snooze(_ alert: Alert, in sourceID: UUID, scope: Snooze.Scope, until: Date) {
-        config.mutes.removeAll { $0.sourceID == sourceID && $0.alertName == alert.name && (scope == .name || $0.alertID == alert.id) }
-        config.mutes.append(Mute(sourceID: sourceID, alertName: alert.name, alertID: scope == .alert ? alert.id : nil, until: until))
+        Snooze.add(alert, in: sourceID, scope: scope, until: until, to: &config.mutes)
         applyMutes()
         save()
     }

@@ -55,6 +55,28 @@ import Testing
         #expect(roundTrip.matchers?.map(\.text) == mute.matchers?.map(\.text))
     }
 
+    @Test("Name snooze keeps narrower snoozes") func nameSnooze() {
+        let source = UUID()
+        let now = Date()
+        let db2 = alert("1", "DiskSpaceLow", ["alertname": "DiskSpaceLow", "instance": "db-02"])
+        let web = alert("2", "DiskSpaceLow", ["alertname": "DiskSpaceLow", "instance": "web-01"])
+        let resolved = Mute(sourceID: source, alertName: "DiskSpaceLow", until: now,
+                            matchers: [LabelMatcher("alertname", .equal, "DiskSpaceLow"), LabelMatcher("instance", .equal, "db-02")], untilResolved: true)
+        let tomorrow = Mute(sourceID: source, alertName: "DiskSpaceLow", alertID: "2", until: now.addingTimeInterval(86400))
+        let oldName = Mute(sourceID: source, alertName: "DiskSpaceLow", until: now.addingTimeInterval(600))
+        var mutes = [resolved, tomorrow, oldName]
+        Snooze.add(db2, in: source, scope: .name, until: now.addingTimeInterval(3600), to: &mutes)
+        #expect(mutes.count == 3 && mutes.contains(resolved) && mutes.contains(tomorrow) && !mutes.contains(oldName),
+                "the name snooze replaces only the earlier name snooze")
+        var snapshot = SourceSnapshot(source: Source(id: source, name: "p", kind: .alertmanager))
+        snapshot.alerts = [db2, web]
+        Snooze.apply(mutes, to: &snapshot, now: now)
+        #expect(snapshot.alerts[0].snoozedUntil == Mute.resolvedEnd && snapshot.alerts[1].snoozedUntil == tomorrow.until, "the longer snooze wins")
+
+        Snooze.add(web, in: source, scope: .alert, until: now.addingTimeInterval(60), to: &mutes)
+        #expect(!mutes.contains(tomorrow) && mutes.contains(resolved) && mutes.count == 3, "an alert snooze replaces that alert's snooze")
+    }
+
     @Test("Silence with matchers and comment") func silence() throws {
         let am = Source(kind: .alertmanager, url: "https://am.example.com")
         let now = Date(timeIntervalSince1970: 1_800_000_000)

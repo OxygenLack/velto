@@ -19,8 +19,7 @@ public struct Loki: Integration {
 
     /// Any pasted API URL or the `/ready` page goes back to the base.
     public func normalize(_ url: String) -> String {
-        let base = url.split(separator: "?", maxSplits: 1).first.map(String.init) ?? url
-        return URLText.strip(URLText.cut(base, at: ["/loki/api/", "/prometheus/api/", "/api/prom/"]), suffixes: ["/ready", "/metrics"])
+        URLText.strip(URLText.cut(URLText.dropQueryAndFragment(url), at: ["/loki/api/", "/prometheus/api/", "/api/prom/"]), suffixes: ["/ready", "/metrics"])
     }
 
     /// Only the alerts request decides whether the source is offline; `/ready` is often not exposed

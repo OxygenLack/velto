@@ -22,6 +22,10 @@ import Testing
         #expect(SourceKind.mimir.integration.normalize("https://mimir.example.com/prometheus/") == "https://mimir.example.com/prometheus", "mimir prefix kept")
         #expect(SourceKind.grafana.integration.normalize("https://g.example.com/alerting/list/") == "https://g.example.com", "grafana alert list page")
         #expect(SourceKind.alertmanager.integration.normalize("https://am.example.com/#/alerts") == "https://am.example.com", "alertmanager UI page")
+        #expect(SourceKind.alertmanager.integration.normalize("https://am.example.com/#/alerts?silenced=false&inhibited=false&active=true") == "https://am.example.com", "alertmanager UI page with a filter")
+        #expect(SourceKind.grafana.integration.normalize("https://g.example.com/alerting/list?view=state") == "https://g.example.com", "grafana alert list with a query")
+        #expect(SourceKind.grafana.integration.normalize("https://g.example.com/?orgId=1") == "https://g.example.com", "grafana home with an org")
+        #expect(SourceKind.prometheus.integration.normalize("https://prom.example.com/alerts#rule") == "https://prom.example.com", "prometheus link with a fragment")
 
         let existing = Source(kind: .prometheus, url: "https://prom.example.com/")
         let suggestions = [Suggestion(source: Source(kind: .prometheus, url: "https://prom.example.com/api/v1/alerts")),

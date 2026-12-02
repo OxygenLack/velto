@@ -157,6 +157,14 @@ public enum URLText {
         return text
     }
 
+    /// Everything before the first `?` or `#`: a base URL has neither, a pasted UI link often has both
+    /// (`/#/alerts?silenced=false`, `/alerting/list?view=state`, `/graph?g0.expr=up`).
+    public static func dropQueryAndFragment(_ value: String) -> String {
+        value.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first
+            .flatMap { $0.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first }
+            .map(String.init) ?? value
+    }
+
     /// Scheme and host (and port) only. A bare host gets `https://`.
     public static func origin(_ value: String) -> String {
         var text = value.trimmingCharacters(in: .whitespacesAndNewlines)

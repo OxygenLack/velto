@@ -35,7 +35,7 @@ struct AlertmanagerAPI: SilenceIntegration {
     }
 
     func normalize(_ url: String) -> String {
-        URLText.strip(url, suffixes: ["/api/v2/alerts", "/#/alerts", "/#", "/alerting/list", "/alerting"])
+        URLText.strip(URLText.dropQueryAndFragment(url), suffixes: ["/api/v2/alerts", "/alerting/list", "/alerting"])
     }
 
     func fetch(_ source: Source, credentials: Credentials) async throws -> SourceResult {

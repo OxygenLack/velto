@@ -27,9 +27,7 @@ struct Ruler: PrometheusQueryIntegration {
     }
 
     func normalize(_ url: String) -> String {
-        // A base URL never has a query: a pasted graph link does (`/graph?g0.expr=up`).
-        let base = url.split(separator: "?", maxSplits: 1).first.map(String.init) ?? url
-        return URLText.strip(base, suffixes: ["/api/v1/alerts", "/api/v1/rules", "/alerting/list", "/alerts", "/graph"])
+        URLText.strip(URLText.dropQueryAndFragment(url), suffixes: ["/api/v1/alerts", "/api/v1/rules", "/alerting/list", "/alerts", "/graph"])
     }
 
     /// Alerts and every pinned query, concurrently. Only the alerts request decides whether the source is

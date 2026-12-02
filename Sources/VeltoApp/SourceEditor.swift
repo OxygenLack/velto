@@ -767,9 +767,11 @@ private struct MetricRow: View {
 
 /// An optional number. Keeps its own text so "0." survives while typing; empty means no threshold.
 /// The text is seeded with every digit of the value, so opening an editor never rounds a threshold (#47).
+/// Text that is not one plain number is marked, not silently replaced by the last value that parsed (#90).
 private struct ThresholdField: View {
     @Binding var value: Double?
     @State private var text: String
+    @State private var invalid = false
 
     init(value: Binding<Double?>) {
         _value = value
@@ -779,8 +781,14 @@ private struct ThresholdField: View {
     var body: some View {
         TextField("", text: $text, prompt: Text("–"))
             .glassField()
+            .overlay(RoundedRectangle(cornerRadius: Glass.fieldRadius, style: .continuous)
+                .strokeBorder(Glass.critical, lineWidth: invalid ? 1.5 : 0))
+            .help(invalid ? "Not a number: type it without grouping, e.g. 5000000 or 0.5" : "")
             .frame(width: 70)
-            .onChange(of: text) { new in value = PinnedQuery.threshold(from: new, current: value) }
+            .onChange(of: text) { new in
+                invalid = new != PinnedQuery.thresholdText(value) && PinnedQuery.parseThreshold(new) == .invalid
+                value = PinnedQuery.threshold(from: new, current: value)
+            }
     }
 }
 

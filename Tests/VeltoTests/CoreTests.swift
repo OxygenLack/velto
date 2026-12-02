@@ -175,6 +175,20 @@ extension CoreTests {
         #expect(PinnedQuery.threshold(from: "", current: 3) == nil && PinnedQuery.threshold(from: "1,5", current: 3) == 1.5, "typing still edits")
     }
 
+    @Test("#90: thresholds take one decimal point, grouped input is invalid") func thresholdParse() {
+        for grouping in [",", ".", nil] {
+            #expect(PinnedQuery.parseThreshold("1,5", groupingSeparator: grouping) == .value(1.5) && PinnedQuery.parseThreshold("0.5", groupingSeparator: grouping) == .value(0.5))
+            #expect(PinnedQuery.parseThreshold("", groupingSeparator: grouping) == .clear && PinnedQuery.parseThreshold("  ", groupingSeparator: grouping) == .clear)
+            for text in ["5.000.000", "5,000,000", "1,000.5", "5k", "5 000", "1.2.3", "-", "."] {
+                #expect(PinnedQuery.parseThreshold(text, groupingSeparator: grouping) == .invalid, "\(text) with grouping \(grouping ?? "none")")
+            }
+        }
+        #expect(PinnedQuery.parseThreshold("1,000", groupingSeparator: ",") == .invalid && PinnedQuery.parseThreshold("1.000", groupingSeparator: ",") == .value(1), "US Mac")
+        #expect(PinnedQuery.parseThreshold("1.000", groupingSeparator: ".") == .invalid && PinnedQuery.parseThreshold("1,000", groupingSeparator: ".") == .value(1), "German Mac")
+        #expect(PinnedQuery.parseThreshold("0.001", groupingSeparator: ".") == .value(0.001) && PinnedQuery.parseThreshold("5000", groupingSeparator: ",") == .value(5000), "no group")
+        #expect(PinnedQuery.threshold(from: "5.000.000", current: 5, groupingSeparator: ",") == 5 && PinnedQuery.threshold(from: "", current: 5) == nil, "invalid keeps, empty clears")
+    }
+
     @Test("Paused source with a cached breach renders (#8)") func pausedBreach() {
         var paused = SourceSnapshot(source: prod, lastAttempt: now.addingTimeInterval(-10), lastSuccess: now.addingTimeInterval(-10),
                                     checks: [Check(id: "q", name: "Lowest disk free", display: "3 %", state: .crit)])

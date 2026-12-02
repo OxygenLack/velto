@@ -173,12 +173,31 @@ extension PinnedQuery {
     }
 
     /// What a threshold field's text stores: `current` itself while the text is still what the field was
-    /// filled with, nil when empty, the parsed number otherwise, `current` when the text does not parse.
-    public static func threshold(from text: String, current: Double?) -> Double? {
+    /// filled with, nil when empty, the parsed number otherwise, `current` when the text is invalid (the
+    /// field then shows an error instead).
+    public static func threshold(from text: String, current: Double?, groupingSeparator: String? = Locale.current.groupingSeparator) -> Double? {
         if text == thresholdText(current) { return current }
-        let trimmed = text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
-        if trimmed.isEmpty { return nil }
-        return Double(trimmed) ?? current
+        switch parseThreshold(text, groupingSeparator: groupingSeparator) {
+        case .clear: return nil
+        case .value(let value): return value
+        case .invalid: return current
+        }
+    }
+
+    public enum ThresholdInput: Equatable, Sendable { case clear, value(Double), invalid }
+
+    /// One number with at most one "," or "." as the decimal point. Grouped input is invalid rather than
+    /// misread: "5.000.000", "1,000.5", "5k", and a single thousands group in the Mac's own grouping
+    /// separator ("1,000" on a US Mac, "1.000" on a German one), which reads as a decimal elsewhere.
+    public static func parseThreshold(_ text: String, groupingSeparator: String? = Locale.current.groupingSeparator) -> ThresholdInput {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        if trimmed.isEmpty { return .clear }
+        guard trimmed.range(of: #"^[+-]?(\d+([.,]\d*)?|[.,]\d+)([eE][+-]?\d+)?$"#, options: .regularExpression) != nil else { return .invalid }
+        if let grouping = groupingSeparator, grouping == "," || grouping == ".",
+           trimmed.range(of: #"^[+-]?[1-9]\d{0,2}[\#(grouping)]\d{3}$"#, options: .regularExpression) != nil {
+            return .invalid
+        }
+        return Double(trimmed.replacingOccurrences(of: ",", with: ".")).map { .value($0) } ?? .invalid
     }
 }
 

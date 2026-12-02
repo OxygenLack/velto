@@ -191,6 +191,7 @@ public enum Render {
         let snapshot = snapshot.map(safe)
         let symbol: String = switch status.health {
         case .paused: "pause.circle"
+        case .off: "power.circle"
         case .healthy: "checkmark.circle"
         case .unverified: "questionmark.circle"
         case .firing, .partial: "flame"

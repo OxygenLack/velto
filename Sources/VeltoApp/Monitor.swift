@@ -374,6 +374,7 @@ final class Monitor: ObservableObject {
     private func reconcile() {
         snapshot.refreshSeconds = config.shortestInterval
         let active = config.sources.filter(\.isActive)
+        snapshot.inactive = config.sources.count - active.count
         let ids = Set(active.map(\.id))
         eventBaselines = eventBaselines.filter { ids.contains($0.key) }
         snapshot.sources = active.map { source in

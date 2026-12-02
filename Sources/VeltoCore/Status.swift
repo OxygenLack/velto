@@ -6,6 +6,8 @@ public enum Health: String, Codable, Sendable {
     case unavailable
     /// The app runs but no source is configured.
     case unconfigured
+    /// Sources are configured, but every one is turned off or incomplete: nothing is checked.
+    case off
     /// Sources exist, none has been checked yet.
     case loading
     /// The last check is too old to trust.
@@ -38,6 +40,8 @@ public struct Status: Equatable, Sendable {
     public let pausedReason: String?
     /// Checks that returned no data or failed: shown, never counted, never green.
     public let unknownChecks: Int
+    /// Configured sources that are turned off or incomplete.
+    public let inactive: Int
 
     /// Never reports "0 firing" while a source is unverified: a failed or stale check wins over a calm count.
     public init(snapshot: Snapshot?, now: Date = Date()) {
@@ -49,6 +53,7 @@ public struct Status: Equatable, Sendable {
         firing = alerts.count + sources.map(\.countedUnlisted).reduce(0, +) + breaches.count
         snoozed = active.flatMap(\.alerts).count - sources.flatMap { $0.firing(now: now) }.count
         unknownChecks = active.flatMap(\.checks).filter { $0.state == .unknown }.count
+        inactive = snapshot?.inactive ?? 0
         paused = sources.count - active.count
         pausedReason = Array(Set(sources.compactMap(\.pausedReason))).sorted().joined(separator: ", ").nonEmpty
         self.sources = active.count
@@ -57,7 +62,7 @@ public struct Status: Equatable, Sendable {
         worst = (alerts.map(\.severity) + breaches.map(\.state.severity)).min() ?? .none
 
         if snapshot == nil { health = .unavailable }
-        else if sources.isEmpty { health = .unconfigured }
+        else if sources.isEmpty { health = inactive > 0 ? .off : .unconfigured }
         else if !active.isEmpty, active.allSatisfy({ $0.lastAttempt == nil }) { health = .loading }
         // Stale before paused: if the app stopped, "paused" would be a claim nobody is checking.
         else if let checkedAt, let snapshot, now.timeIntervalSince(checkedAt) > snapshot.staleAfter { health = .stale }
@@ -74,6 +79,7 @@ public struct Status: Equatable, Sendable {
         switch health {
         case .unavailable: "? unavailable"
         case .unconfigured: "No sources"
+        case .off: "All sources are off"
         case .loading: "… checking"
         case .stale: "\(firing) cached · stale"
         case .offline: "! offline"
@@ -95,6 +101,7 @@ public struct Status: Equatable, Sendable {
         case .partial: "\(firing)!"
         case .firing: "\(firing)"
         case .paused: "‖"
+        case .off: "off"
         }
     }
 
@@ -103,6 +110,7 @@ public struct Status: Equatable, Sendable {
         switch health {
         case .unavailable: return "Open Velto to start checking."
         case .unconfigured: return "No sources yet. Add one to get started."
+        case .off: return "\(inactive == 1 ? "1 source is" : "\(inactive) sources are") off. Turn one on to start checking."
         case .loading: return "First check in progress"
         case .paused: return "Paused · \(pausedReason ?? "network condition not met")"
         default: break
@@ -144,7 +152,7 @@ extension Health {
         case .healthy: .success
         case .firing, .partial: worst.tone
         case .stale, .offline, .unverified: .warning
-        case .loading, .unconfigured, .unavailable, .paused: .muted
+        case .loading, .unconfigured, .off, .unavailable, .paused: .muted
         }
     }
 }

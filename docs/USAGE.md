@@ -213,7 +213,7 @@ Velto needs two fresh successful polls after startup, sleep, a failed poll, or a
 
 ## Managing sources
 
-- **Turn a source off** with its switch on the Sources page or in its editor. It keeps its settings, token and snoozes and simply stops being checked. Removing a source asks first, and offers turning it off instead.
+- **Turn a source off** with its switch on the Sources page or in its editor. It keeps its settings, token and snoozes and simply stops being checked. With every source off, the menu bar shows `off` and the menu offers **Turn On a Source…**. Removing a source asks first, and offers turning it off instead.
 - **Menu bar count:** each source's editor has **Menu bar** settings. **Count in menu bar** off leaves the source out of the menu bar count, `velto status` and the xbar, Starship and Waybar lines; **Count only** counts just its warning and critical (or critical) alerts and breached checks. Alerts without a severity, and a command source's unlisted items, always count. The menu and `velto sources` still list and count everything per source. From the terminal: `velto source edit Tickets --count-in-menu-bar off` or `--min-severity critical`.
 - **Check interval:** each source's editor has **Check every**: Default (the interval in Settings → General) or its own, from 15 seconds to 1 hour. Check a CI repo or a status page every 15 minutes and a probe every 15 seconds. **Check Now** always checks every source.
 - **Duplicate** a source (editor header or right-click) for another tenant or environment; the stored token is copied too.
@@ -358,7 +358,7 @@ exec /opt/homebrew/bin/velto status --format xbar
 
 ### Waybar
 
-`velto status --format waybar` prints Waybar's JSON with `text`, `tooltip` and a `class` per state (`healthy`, `firing`, `unverified`, `partial`, `stale`, `offline`). `unverified` means nothing is firing but a check returned no data. The CLI is macOS-only for now.
+`velto status --format waybar` prints Waybar's JSON with `text`, `tooltip` and a `class` per state (`healthy`, `firing`, `unverified`, `partial`, `stale`, `offline`, `off`). `unverified` means nothing is firing but a check returned no data. The CLI is macOS-only for now.
 
 ## How it works
 

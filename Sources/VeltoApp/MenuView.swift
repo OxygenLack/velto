@@ -154,6 +154,8 @@ struct MenuView: View {
                         Button("Turn Off Source") { monitor.setEnabled(false, source: source.id) }
                     }
                 }
+            } else if status.health == .off {
+                MenuRow(symbol: "power", title: "Turn On a Source…") { actions.window(.sources) }
             } else {
                 MenuRow(symbol: "plus.circle", title: "Add a Source…") { actions.settings(true) }
             }
@@ -188,6 +190,7 @@ struct MenuView: View {
         case .stale: status.checkedAt.map { "Stale · checked \(Format.ago($0, now: now))" } ?? "Stale"
         case .loading: "Checking…"
         case .unconfigured: "No sources yet"
+        case .off: "All sources are off"
         case .unavailable: "Not running"
         case .paused: "Paused · \(status.pausedReason ?? "")"
         }

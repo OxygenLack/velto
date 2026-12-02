@@ -720,9 +720,12 @@ public struct Snapshot: Codable, Equatable, Sendable {
     public var checkedAt: Date?
     public var refreshSeconds: Int
     public var sources: [SourceSnapshot]
+    /// Configured sources left out of `sources` because they are turned off or incomplete, so "all off"
+    /// is not mistaken for "no sources yet".
+    public var inactive: Int
 
-    public init(checkedAt: Date? = nil, refreshSeconds: Int = 30, sources: [SourceSnapshot] = []) {
-        self.checkedAt = checkedAt; self.refreshSeconds = refreshSeconds; self.sources = sources
+    public init(checkedAt: Date? = nil, refreshSeconds: Int = 30, sources: [SourceSnapshot] = [], inactive: Int = 0) {
+        self.checkedAt = checkedAt; self.refreshSeconds = refreshSeconds; self.sources = sources; self.inactive = inactive
     }
 
     public init(from decoder: Decoder) throws {
@@ -731,6 +734,7 @@ public struct Snapshot: Codable, Equatable, Sendable {
         checkedAt = c.lenient(Date.self, forKey: .checkedAt)
         refreshSeconds = c.lenient(Int.self, forKey: .refreshSeconds) ?? 30
         sources = c.lossy(SourceSnapshot.self, forKey: .sources) ?? []
+        inactive = c.lenient(Int.self, forKey: .inactive) ?? 0
     }
 
     /// Three missed checks, or 2 minutes for fast intervals: one slow poll is not "stale".

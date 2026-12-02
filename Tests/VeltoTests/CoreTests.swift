@@ -253,6 +253,17 @@ extension CoreTests {
         #expect(!history.contains("\u{1B}") && !history.contains("\u{07}"))
     }
 
+    @Test("#105: every source off is not \"no sources\"") func allOff() throws {
+        let off = Status(snapshot: Snapshot(checkedAt: now, sources: [], inactive: 2), now: now)
+        #expect(off.health == .off && off.health != .unconfigured, "configured but off")
+        #expect(off.headline == "All sources are off" && off.detail(now: now).contains("2 sources are off") && !off.compact.isEmpty)
+        #expect(Status(snapshot: Snapshot(checkedAt: now), now: now).health == .unconfigured, "nothing configured")
+        #expect(Status(snapshot: snapshot([ok(prod)]), now: now).health == .healthy, "an active source wins")
+        let decoded = try Store.decoder.decode(Snapshot.self, from: Store.encoder.encode(Snapshot(inactive: 2)))
+        #expect(decoded.inactive == 2, "saved with the snapshot")
+        #expect(try Store.decoder.decode(Snapshot.self, from: Data(#"{"refreshSeconds":30,"sources":[]}"#.utf8)).inactive == 0, "older snapshots load")
+    }
+
     @Test("#59: the token is the last line a token command prints") func tokenLine() throws {
         #expect(try Shell.tokenLine("Agent pid 1\ntok") == "tok")
         #expect(try Shell.tokenLine("  tok  \n\n") == "tok")

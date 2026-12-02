@@ -365,6 +365,7 @@ private struct OverviewPage: View {
         case .stale: return "Showing cached alerts. The last check is too old to trust."
         case .loading: return "Checking your sources for the first time…"
         case .paused: return "Paused: \(status.pausedReason ?? "waiting for the network"). Velto checks again when the network changes."
+        case .off: return "Every source is turned off. Turn one on under Sources to start checking."
         case .unconfigured, .unavailable: return "Add a Prometheus or Grafana Mimir source to get started."
         }
     }

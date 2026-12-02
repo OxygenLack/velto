@@ -215,6 +215,19 @@ import Testing
 }
 
 extension PlanTests {
+
+    @Test("Codex lines of another limit family are skipped (#83)") func codexLimitFamily() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("velto-codex-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let spark = Self.codexLine.replacingOccurrences(of: #""limit_id":"codex""#, with: #""limit_id":"codex_bengalfox""#)
+            .replacingOccurrences(of: "\"used_percent\":68.0", with: "\"used_percent\":3.0")
+        #expect(CodexLog.parse(line: spark) == nil, "per-model family")
+        let legacy = Self.codexLine.replacingOccurrences(of: #""limit_id":"codex","#, with: "")
+        #expect(CodexLog.parse(line: legacy)?.windows.first?.usedPercent == 68, "a line without limit_id still counts")
+        try (Self.codexLine + "\n" + spark + "\n").write(to: dir.appendingPathComponent("rollout-a.jsonl"), atomically: true, encoding: .utf8)
+        #expect(CodexLog.latest(in: dir)?.windows.map(\.usedPercent) == [68, 21.5], "the older codex line wins over a newer other family")
+    }
     @Test("First launch opens Sources without adding one (#110)") func firstLaunch() {
         let config = Config()
         #expect(LaunchWindow.decide(config: config, hasImportNotes: false, hasConfigError: false) == .sources)

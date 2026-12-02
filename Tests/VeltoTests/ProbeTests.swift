@@ -85,4 +85,17 @@ extension ProbeTests {
         #expect(Probe.hostAndPort("https://h:8443", defaultPort: nil)?.port == 8443)
         #expect(Probe.hostAndPort("https://h", defaultPort: nil)?.port == 443)
     }
+
+    @Test("This Mac Top line sorts ps rows itself (#82)") func topProcessesUnsorted() {
+        // `ps -m` order as observed: the largest resident size on the last row.
+        let ps = """
+         %CPU    RSS COMM
+          2.0 771920 Safari
+          1.0 589632 Mail
+          0.5    900 zsh
+          8.0 2898880 Virtual Machine Service
+        """
+        #expect(ThisMac.topProcesses(psOutput: ps, by: .memory) == "Top: Virtual Machine Service 3 GB · Safari 790 MB · Mail 604 MB")
+        #expect(ThisMac.topProcesses(psOutput: ps, by: .cpu) == "Top: Virtual Machine Service 8% · Safari 2% · Mail 1%")
+    }
 }

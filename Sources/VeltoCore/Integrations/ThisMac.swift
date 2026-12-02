@@ -107,16 +107,21 @@ public struct ThisMac: Integration {
 
     public enum Ranking: Sendable { case cpu, memory }
 
-    /// "Top: Xcode 180% · Safari 45% · mds_stores 30%" from `ps -Aceo pcpu,rss,comm`, already sorted.
+    /// "Top: Xcode 180% · Safari 45% · mds_stores 30%" from `ps -Aceo pcpu,rss,comm`. Rows are sorted here:
+    /// `ps -m` compares resident sizes as a C int, so a process above about 2 GiB can land on the last row.
     /// Command names may contain spaces, so everything after the second column is the name.
     public static func topProcesses(psOutput: String, by ranking: Ranking) -> String? {
-        let rows = psOutput.split(separator: "\n").dropFirst().compactMap { line -> String? in
+        let rows = psOutput.split(separator: "\n").dropFirst().compactMap { line -> (cpu: Double, rss: Double, name: String)? in
             let parts = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
             guard parts.count == 3, let cpu = Double(parts[0].replacingOccurrences(of: ",", with: ".")), let rss = Double(parts[1]) else { return nil }
-            let name = parts[2].trimmingCharacters(in: .whitespaces)
-            return ranking == .cpu ? "\(name) \(Int(cpu.rounded()))%" : "\(name) \(PinnedQuery.Unit.bytes.format(rss * 1024))"
+            return (cpu, rss, parts[2].trimmingCharacters(in: .whitespaces))
         }
-        return rows.isEmpty ? nil : "Top: " + rows.prefix(3).joined(separator: " · ")
+        let key = { (row: (cpu: Double, rss: Double, name: String)) in ranking == .cpu ? row.cpu : row.rss }
+        // Ties keep the order ps printed them in.
+        let top = rows.enumerated().sorted { key($0.element) != key($1.element) ? key($0.element) > key($1.element) : $0.offset < $1.offset }
+            .prefix(3).map(\.element)
+            .map { ranking == .cpu ? "\($0.name) \(Int($0.cpu.rounded()))%" : "\($0.name) \(PinnedQuery.Unit.bytes.format($0.rss * 1024))" }
+        return top.isEmpty ? nil : "Top: " + top.joined(separator: " · ")
     }
 
     // MARK: Readers
@@ -166,7 +171,7 @@ public struct ThisMac: Integration {
 
     /// The three busiest processes. A failing `ps` leaves the message empty rather than failing the check.
     static func top(_ ranking: Ranking) async -> String? {
-        let output = try? await Shell.run(["/bin/ps", "-Aceo", "pcpu,rss,comm", ranking == .cpu ? "-r" : "-m"], loginShell: false, timeout: 5)
+        let output = try? await Shell.run(["/bin/ps", "-Aceo", "pcpu,rss,comm"], loginShell: false, timeout: 5)
         return output.flatMap { topProcesses(psOutput: $0, by: ranking) }
     }
 }

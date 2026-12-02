@@ -343,6 +343,18 @@ final class Monitor: ObservableObject {
         }
         for source in config.sources where !source.enabled { outages.forget(source.id) }
         reconcile()
+        scheduleRefresh()
+    }
+
+    /// A source's stored secret changed in the editor: default branches looked up with the old token are
+    /// dropped and the source is checked again shortly, like after any other edit. Debounced, since the
+    /// secret field saves on every keystroke.
+    func secretChanged(_ id: UUID) {
+        Task { await DefaultBranchCache.shared.clear(id) }
+        scheduleRefresh()
+    }
+
+    private func scheduleRefresh() {
         pendingRefresh?.cancel()
         pendingRefresh = Task {
             try? await Task.sleep(nanoseconds: 1_200_000_000)

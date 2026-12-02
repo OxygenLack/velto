@@ -13,6 +13,8 @@ struct SourceEditor: View {
     /// The kind before the Type picker changed it, so a switch can tell a default URL from a typed one.
     @State private var kindBefore: SourceKind?
     @State private var secret = ""
+    /// The secret as read from the Keychain on appear: loading it into the field is not a change.
+    @State private var storedSecret: String?
     /// A Keychain read or write that failed, shown under the secret field.
     @State private var keychainError: String?
     @State private var testResult: TestResult?
@@ -323,7 +325,7 @@ struct SourceEditor: View {
         .onAppear {
             saved = source
             kindBefore = source.kind
-            do { secret = try Secrets.read(source.id) ?? ""; keychainError = nil }
+            do { secret = try Secrets.read(source.id) ?? ""; storedSecret = secret; keychainError = nil }
             catch { keychainError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription }
             if source.name.isEmpty && source.url.isEmpty { nameFocused = true }
         }
@@ -359,7 +361,9 @@ struct SourceEditor: View {
         }
         .onChange(of: secret) { value in
             testResult = nil
-            do { try Secrets.write(value, for: source.id); keychainError = nil }
+            guard value != storedSecret else { return }
+            storedSecret = value
+            do { try Secrets.write(value, for: source.id); keychainError = nil; monitor.secretChanged(source.id) }
             catch { keychainError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription }
         }
     }

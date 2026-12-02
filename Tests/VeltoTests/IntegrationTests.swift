@@ -34,6 +34,24 @@ import Testing
         #expect(IntegrationGroup.allCases.allSatisfy { !$0.kinds.isEmpty }, "every group has at least one kind")
     }
 
+    @Test("#97: clearing a source drops its cached default branches") func defaultBranchCache() async throws {
+        let cache = DefaultBranchCache()
+        let source = Source(kind: .githubActions, url: "https://api.github.com", auth: .bearer)
+        let other = Source(kind: .githubActions, url: "https://api.github.com", auth: .bearer)
+        var fetches = 0
+        func lookup(_ source: Source) async throws -> String {
+            try await cache.branch(source: source, path: "owner/repo") { fetches += 1; return "main" }
+        }
+        _ = try await lookup(source)
+        _ = try await lookup(source)
+        _ = try await lookup(other)
+        #expect(fetches == 2, "one fetch per source and repo")
+        await cache.clear(source.id)
+        _ = try await lookup(source)
+        _ = try await lookup(other)
+        #expect(fetches == 3, "only the cleared source fetches again")
+    }
+
     @Test("Source capabilities follow their connector") func capabilities() {
         let kinds = SourceKind.allCases
         #expect(kinds.filter(\.canSilence) == [.grafana, .alertmanager])

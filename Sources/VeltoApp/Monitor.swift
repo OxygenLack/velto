@@ -353,16 +353,8 @@ final class Monitor: ObservableObject {
     func importFromPulse() {
         guard let text = try? String(contentsOf: Store.pulseConfigURL, encoding: .utf8) else { return }
         let result = PulseImport(toml: text)
-        for (id, secret) in result.secrets { persist("Keychain") { try Secrets.write(secret, for: id) } }
-        let existing = Set(config.sources.map { $0.url + $0.orgID })
-        let added = result.config.sources.filter { source in
-            if source.kind == .command {
-                return !config.sources.contains {
-                    $0.kind == .command && $0.name == source.name && $0.command == source.command
-                }
-            }
-            return !existing.contains(source.url + source.orgID)
-        }
+        let (added, secrets) = result.added(existing: config.sources)
+        for (id, secret) in secrets { persist("Keychain") { try Secrets.write(secret, for: id) } }
         if config.sources.isEmpty { config.refreshSeconds = result.config.refreshSeconds }
         config.sources += added
         importNotes = ["Imported \(Format.count(added.count, "source")) from Pulse."] + result.notes

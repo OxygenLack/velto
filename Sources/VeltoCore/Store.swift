@@ -259,6 +259,14 @@ public struct PulseImport {
         }
     }
 
+    /// The parsed sources that aren't configured yet (`Backup.unconfigured`) and the secrets of just those,
+    /// so a repeated import doesn't leave a Keychain item behind for every duplicate it drops.
+    public func added(existing: [Source]) -> (sources: [Source], secrets: [UUID: String]) {
+        let sources = Backup.unconfigured(config.sources, existing: existing)
+        let ids = Set(sources.map(\.id))
+        return (sources, secrets.filter { ids.contains($0.key) })
+    }
+
     private static func stripComment(_ line: String) -> String {
         var quote: Character?
         var escaped = false

@@ -84,6 +84,30 @@ extension VeltoHome {
             ])
         }
 
+        @Test("#56: a repeated Pulse import keeps no secret for a source it drops") func pulseImportSecrets() {
+            let result = PulseImport(toml: """
+            [[sources]]
+            name = "secured"
+            kind = "prometheus"
+            url = "https://prom.example.com"
+            bearer_token = "s3cret"
+
+            [[sources]]
+            name = "alerts"
+            kind = "alertmanager"
+            url = "https://prom.example.com"
+            username = "me"
+            password = "pw"
+            """)
+            #expect(result.secrets.count == 2)
+            let existing = PulseImport(toml: "[[sources]]\nkind = \"prometheus\"\nurl = \"https://prom.example.com\"\nbearer_token = \"old\"").config.sources
+            let added = result.added(existing: existing)
+            let alerts = result.config.sources[1]
+            #expect(added.sources.map(\.id) == [alerts.id], "a different kind on the same URL is kept")
+            #expect(added.secrets == [alerts.id: "pw"], "only the kept source's secret is written")
+            #expect(result.added(existing: result.config.sources).secrets.isEmpty, "importing again writes nothing")
+        }
+
         @Test("Pulse imports seven sources and names each setting left behind") func pulseForkImport() throws {
             let result = PulseImport(toml: #"""
             interval_secs = 60

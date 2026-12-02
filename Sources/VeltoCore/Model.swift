@@ -228,11 +228,15 @@ public enum NetworkCondition: Codable, Hashable, Sendable {
         return !output.timedOut && output.status == 0
     }
 
-    /// Accepts a bare host or a pasted URL.
+    /// Accepts a bare host or a pasted URL. IPv6 addresses come bare (`::1`) or in brackets (`[::1]:22`);
+    /// a port is only dropped after a single colon, so a bare IPv6 address stays whole.
     public static func hostName(_ value: String) -> String {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.contains("://"), let host = URL(string: trimmed)?.host { return host }
-        return trimmed.split(separator: "/").first.map(String.init)?.split(separator: ":").first.map(String.init) ?? trimmed
+        let text = trimmed.split(separator: "/").first.map(String.init) ?? trimmed
+        if text.hasPrefix("["), let close = text.firstIndex(of: "]") { return String(text[text.index(after: text.startIndex)..<close]) }
+        let parts = text.split(separator: ":", omittingEmptySubsequences: false)
+        return parts.count == 2 ? String(parts[0]) : text
     }
 }
 

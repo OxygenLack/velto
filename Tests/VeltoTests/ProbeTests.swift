@@ -85,4 +85,15 @@ extension ProbeTests {
         #expect(Probe.hostAndPort("https://h:8443", defaultPort: nil)?.port == 8443)
         #expect(Probe.hostAndPort("https://h", defaultPort: nil)?.port == 443)
     }
+
+    @Test("hostName keeps IPv6 addresses whole (#52)") func ipv6HostName() {
+        #expect(NetworkCondition.hostName("::1") == "::1")
+        #expect(NetworkCondition.hostName("[::1]") == "::1")
+        #expect(NetworkCondition.hostName("2001:db8::1") == "2001:db8::1")
+        #expect(NetworkCondition.hostName("2606:4700:4700::1111") == "2606:4700:4700::1111")
+        #expect(NetworkCondition.hostName("[2001:db8::1]:80") == "2001:db8::1")
+        #expect(NetworkCondition.hostName("http://[2001:db8::1]:8080/x") == "2001:db8::1")
+        #expect(NetworkCondition.hostName("host:9090") == "host")
+        #expect(NetworkCondition.hostName("host.example.com/path") == "host.example.com")
+    }
 }

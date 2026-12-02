@@ -260,6 +260,16 @@ extension CoreTests {
         #expect(throws: FetchError.self) { try Shell.tokenLine("to\u{1B}k") }
     }
 
+    @Test("#103: Sources OK leaves paused sources out") func sourcesOK() {
+        var paused = ok(lab); paused.pausedReason = "VPN required"
+        let status = Status(snapshot: snapshot([ok(prod), paused]), now: now)
+        #expect(status.healthySources == 1 && status.sources == 1 && status.paused == 1, "1/1, plus 1 paused")
+        let down = Status(snapshot: snapshot([ok(prod), failed(lab)]), now: now)
+        #expect(down.healthySources == 1 && down.sources == 2, "an offline source is not OK")
+        var pausedFailed = failed(lab); pausedFailed.pausedReason = "VPN required"; pausedFailed.lastSuccess = now.addingTimeInterval(-600)
+        #expect(Status(snapshot: snapshot([pausedFailed]), now: now).healthySources == 0, "every source paused: 0/0")
+    }
+
     @Test("#95: switching kind replaces a default URL, keeps a typed one") func switchingKind() {
         var github = Source(kind: .githubActions, url: "https://api.github.com", auth: .bearer)
         github.kind = .gitlab

@@ -371,14 +371,13 @@ private struct OverviewPage: View {
 
     private func stats(_ status: Status, now: Date) -> some View {
         let counts = monitor.snapshot.severityCounts(now: now)
-        let sources = monitor.snapshot.sources
-        let healthy = sources.filter { $0.lastSuccess != nil && !$0.isOffline }.count
         return HStack(spacing: 14) {
             StatTile(icon: "exclamationmark.triangle.fill", tint: Glass.critical, label: "Critical",
                      value: "\(counts.critical)")
             StatTile(icon: "exclamationmark.circle.fill", tint: Glass.warning, label: "Warnings",
                      value: "\(counts.warning)")
-            StatTile(icon: "checkmark.circle.fill", tint: Glass.healthy, label: "Sources OK", value: "\(healthy)/\(sources.count)")
+            StatTile(icon: "checkmark.circle.fill", tint: Glass.healthy, label: status.paused > 0 ? "Sources OK · \(status.paused) paused" : "Sources OK",
+                     value: "\(status.healthySources)/\(status.sources)")
             StatTile(icon: "clock.fill", tint: Theme.iris, label: "Last checked",
                      value: status.checkedAt.map { Format.ago($0, now: now) } ?? "Never")
         }

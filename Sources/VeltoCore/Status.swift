@@ -34,6 +34,8 @@ public struct Status: Equatable, Sendable {
     public let snoozed: Int
     /// Sources whose network condition is unmet. Neither offline nor healthy.
     public let paused: Int
+    /// Sources not paused whose last check succeeded: the "Sources OK" count, out of `sources`.
+    public let healthySources: Int
     /// Why, when every source is paused: "VPN required".
     public let pausedReason: String?
     /// Checks that returned no data or failed: shown, never counted, never green.
@@ -53,6 +55,7 @@ public struct Status: Equatable, Sendable {
         pausedReason = Array(Set(sources.compactMap(\.pausedReason))).sorted().joined(separator: ", ").nonEmpty
         self.sources = active.count
         offline = active.filter(\.isOffline).count
+        healthySources = active.filter { $0.lastSuccess != nil && !$0.isOffline }.count
         checkedAt = snapshot?.checkedAt
         worst = (alerts.map(\.severity) + breaches.map(\.state.severity)).min() ?? .none
 

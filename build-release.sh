@@ -18,18 +18,15 @@ done
 ARM_DIR="$(swift build -c release --triple arm64-apple-macosx13.0 --scratch-path .build/release-arm64 --show-bin-path)"
 INTEL_DIR="$(swift build -c release --triple x86_64-apple-macosx13.0 --scratch-path .build/release-x86_64 --show-bin-path)"
 
-# build-app.sh reads VERSION for Info.plist; publish-release.sh has already written the new one.
-VELTO_APP_DIR="$PWD" bash build-app.sh
-APP="$PWD/Velto.app"
-lipo -create "$ARM_DIR/VeltoApp" "$INTEL_DIR/VeltoApp" -output "$APP/Contents/MacOS/Velto"
-# See build-app.sh: without the real SDK version macOS draws the app in its pre-26 style.
-vtool -set-build-version macos 13.0 "$(xcrun --show-sdk-version)" -replace -output "$APP/Contents/MacOS/Velto" "$APP/Contents/MacOS/Velto" 2>/dev/null
-lipo -create "$ARM_DIR/velto" "$INTEL_DIR/velto" -output "$APP/Contents/Helpers/velto"
-/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$APP/Contents/Info.plist"
-/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $VERSION" "$APP/Contents/Info.plist"
+# Merge both architectures, then assemble the bundle under .build/. make-bundle.sh installs nothing and
+# leaves any running Velto alone.
+UNIVERSAL=".build/release-universal"
+mkdir -p "$UNIVERSAL"
+lipo -create "$ARM_DIR/VeltoApp" "$INTEL_DIR/VeltoApp" -output "$UNIVERSAL/VeltoApp"
+lipo -create "$ARM_DIR/velto" "$INTEL_DIR/velto" -output "$UNIVERSAL/velto"
+VELTO_VERSION="$VERSION" bash make-bundle.sh "$UNIVERSAL" "$UNIVERSAL/VeltoApp" "$UNIVERSAL/velto"
+APP="$PWD/$UNIVERSAL/Velto.app"
 # Local ad-hoc signature only: this is NOT a Developer ID signature or notarization.
-codesign --force --sign - "$APP/Contents/Helpers/velto"
-codesign --force --sign - "$APP"
 codesign --verify --strict --verbose=2 "$APP"
 for ARCH in arm64 x86_64; do
   lipo "$APP/Contents/MacOS/Velto" -verify_arch "$ARCH"

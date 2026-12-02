@@ -47,6 +47,7 @@ Act:
 
 DURATION is 30m, 4h, 2d, 1w, tomorrow (09:00) or a time like 14:30; the default is 1h.
 ALERT is an alert name or id; a name snoozes every alert with it, --target narrows to matching targets.
+ALERT, --match and --all each select alerts on their own and can't be combined.
 Matchers use =, !=, =~ and !~; regexes match the whole value.
 Settings: interval, notify-min, sound, remind, notify-resolved, notify-offline, quiet-hours, quiet-critical,
 notifications, menu-bar-count, global-shortcut, launch-at-login.

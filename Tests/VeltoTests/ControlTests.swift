@@ -40,6 +40,18 @@ import Testing
         for bad in ["instance", "=db", #"x=~"db-(""#] { #expect(LabelMatcher(parsing: bad) == nil, "\(bad)") }
     }
 
+    @Test("Conflicting snooze and silence selectors are refused") func selectors() {
+        #expect(Parse.selectorConflict(alert: "HighCPU", all: true, match: false) != nil, "velto snooze --all HighCPU")
+        #expect(Parse.selectorConflict(alert: "HighCPU", match: true) != nil, "velto snooze HighCPU --match ...")
+        #expect(Parse.selectorConflict(alert: nil, all: true, match: true) != nil, "--all with --match")
+        #expect(Parse.selectorConflict(alert: nil, target: "db", all: true, match: false) != nil, "--target with --all")
+        #expect(Parse.selectorConflict(alert: nil, byName: true, match: true) != nil, "--name with --match")
+        #expect(Parse.selectorConflict(alert: "HighCPU", target: "db", byName: true, match: false) == nil, "alert with its narrowing options")
+        #expect(Parse.selectorConflict(alert: nil, all: true, match: false) == nil)
+        #expect(Parse.selectorConflict(alert: nil, match: true) == nil)
+        #expect(Parse.selectorConflict(alert: nil, match: false) == nil)
+    }
+
     @Test("Requests survive the trip") func roundTrip() throws {
         var alert = Alert(id: "a1", name: "HostDown", severity: .critical)
         alert.labels = ["instance": "web-01"]

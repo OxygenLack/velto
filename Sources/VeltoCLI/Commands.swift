@@ -97,6 +97,7 @@ func snoozeCommand() {
     let all = flag("--all")
     let alert = positional()
     done()
+    if let conflict = Parse.selectorConflict(alert: alert, target: target, all: all, match: !conditions.isEmpty) { fail(conflict) }
     let untilResolved = duration?.lowercased() == "resolved"
     let end = untilResolved ? Mute.resolvedEnd : until(duration)
 
@@ -173,6 +174,7 @@ func silenceCommand() {
     let byName = flag("--name")
     let alert = positional()
     done()
+    if let conflict = Parse.selectorConflict(alert: alert, target: target, byName: byName, match: !conditions.isEmpty) { fail(conflict) }
     if conditions.isEmpty {
         guard let alert else { fail("name an alert, or use --match · see: velto help") }
         let (entry, alerts) = oneSource(findAlerts(alert, source: source, target: target), alert)

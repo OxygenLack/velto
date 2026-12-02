@@ -134,6 +134,15 @@ public enum Parse {
         }
     }
 
+    /// Why the alert selectors of `snooze` or `silence` can't go together, or nil. ALERT (with --target or
+    /// --name), --match and --all each pick alerts on their own; combined, one would silently win.
+    public static func selectorConflict(alert: String?, target: String? = nil, byName: Bool = false, all: Bool = false, match: Bool) -> String? {
+        if all && match { return "--all and --match can't be combined · see: velto help" }
+        guard let wide = all ? "--all" : match ? "--match" : nil,
+              let narrow = alert != nil ? "an alert name" : target != nil ? "--target" : byName ? "--name" : nil else { return nil }
+        return "\(narrow) can't be combined with \(wide) · use one or the other, see: velto help"
+    }
+
     /// Minutes after midnight for `HH:MM`.
     static func clock(_ text: String) -> Int? {
         let parts = text.split(separator: ":")

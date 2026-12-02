@@ -295,7 +295,7 @@ velto unsilence <silence-id> --source Prod
 velto pause --for 1h                          # pause notifications · velto resume
 ```
 
-`--for` takes `30m`, `4h`, `2d`, `1w`, `tomorrow` or a time like `14:30` (the next one); the default is 1 hour. `resolved` makes a snooze last until no matching alert fires. An alert name snoozes every alert with that name in its source, like the menu's "every alert with this name"; when the name fires in more than one source, add `--source`. Silencing several alerts that share a name needs `--target` for one or `--name` for all.
+`--for` takes `30m`, `4h`, `2d`, `1w`, `tomorrow` or a time like `14:30` (the next one); the default is 1 hour. `resolved` makes a snooze last until no matching alert fires. An alert name snoozes every alert with that name in its source, like the menu's "every alert with this name"; when the name fires in more than one source, add `--source`. Silencing several alerts that share a name needs `--target` for one or `--name` for all. An alert name (with `--target` or `--name`), `--match` and `--all` each select alerts on their own; combining them is an error.
 
 Sources:
 

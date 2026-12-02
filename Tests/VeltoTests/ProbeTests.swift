@@ -85,4 +85,11 @@ extension ProbeTests {
         #expect(Probe.hostAndPort("https://h:8443", defaultPort: nil)?.port == 8443)
         #expect(Probe.hostAndPort("https://h", defaultPort: nil)?.port == 443)
     }
+
+    @Test("Ping gives up on a resolver that hangs (#87)") func pingResolveTimeout() async {
+        let start = Date()
+        let check = await ProbeRunner.ping(Probe(type: .ping, target: "nas.example.lan"), resolve: { _ in sleep(10); return [] })
+        #expect(check.state == .crit && check.display == "no answer" && check.message == "nas.example.lan did not resolve")
+        #expect(Date().timeIntervalSince(start) < 5, "bounded by the resolve timeout, not the resolver")
+    }
 }

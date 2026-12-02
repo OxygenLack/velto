@@ -241,39 +241,51 @@ public enum ProbeRunner {
     static func dns(_ probe: Probe, timeout: TimeInterval = 5) async -> Check {
         let host = NetworkCondition.hostName(probe.target)
         guard !host.isEmpty else { return probe.check(.unknown, "invalid target") }
-        let address: String? = await withCheckedContinuation { continuation in
-            let once = Once()
-            DispatchQueue.global(qos: .utility).async {
-                var result: UnsafeMutablePointer<addrinfo>?
-                var text: String?
-                if getaddrinfo(host, nil, nil, &result) == 0, let first = result {
-                    var buffer = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-                    if getnameinfo(first.pointee.ai_addr, first.pointee.ai_addrlen, &buffer, socklen_t(buffer.count), nil, 0, NI_NUMERICHOST) == 0 {
-                        text = String(cString: buffer)
-                    }
-                    freeaddrinfo(result)
+        let address: String? = await race(timeout: timeout, fallback: nil) {
+            var result: UnsafeMutablePointer<addrinfo>?
+            var text: String?
+            if getaddrinfo(host, nil, nil, &result) == 0, let first = result {
+                var buffer = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                if getnameinfo(first.pointee.ai_addr, first.pointee.ai_addrlen, &buffer, socklen_t(buffer.count), nil, 0, NI_NUMERICHOST) == 0 {
+                    text = String(cString: buffer)
                 }
-                if once.claim() { continuation.resume(returning: text) }
+                freeaddrinfo(result)
             }
-            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
-                if once.claim() { continuation.resume(returning: nil) }
-            }
+            return text
         }
         return address.map { probe.check(.ok, $0) } ?? probe.check(.crit, "no answer", message: "\(host) did not resolve")
+    }
+
+    /// Runs blocking work such as getaddrinfo on its own thread and returns `fallback` once `timeout`
+    /// passes: getaddrinfo can block well past any sane wait when DNS is unreachable.
+    static func race<T>(timeout: TimeInterval, fallback: T, _ work: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { continuation in
+            let once = Once()
+            DispatchQueue.global(qos: .utility).async {
+                let value = work()
+                if once.claim() { continuation.resume(returning: value) }
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
+                if once.claim() { continuation.resume(returning: fallback) }
+            }
+        }
     }
 }
 
 extension ProbeRunner {
     /// Three ICMP echo requests, 200 ms apart, each waiting up to 1 s. Uses an unprivileged ICMP datagram
-    /// socket, so it needs no root.
-    static func ping(_ probe: Probe, count: Int = 3) async -> Check {
+    /// socket, so it needs no root. Resolving the name gives up after `resolveTimeout`.
+    static func ping(_ probe: Probe, count: Int = 3, resolveTimeout: TimeInterval = 3,
+                     resolve: @escaping @Sendable (String) -> [Pinger.Address] = Pinger.resolve) async -> Check {
         let host = NetworkCondition.hostName(probe.target)
         guard !host.isEmpty else { return probe.check(.unknown, "invalid target", message: "Use a host name or address, e.g. 192.168.1.1") }
+        guard let address = await race(timeout: resolveTimeout, fallback: [], { resolve(host) }).first else {
+            return probe.check(.crit, "no answer", message: "\(host) did not resolve")
+        }
         let result: Result<[Double], PingError> = await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async { continuation.resume(returning: Pinger.run(host: host, count: count)) }
+            DispatchQueue.global(qos: .utility).async { continuation.resume(returning: Pinger.run(address, count: count)) }
         }
         switch result {
-        case .failure(.resolve): return probe.check(.crit, "no answer", message: "\(host) did not resolve")
         case .failure(.socket(let reason)): return probe.check(.unknown, "error", message: reason)
         case .success(let times):
             let loss = Int((Double(count - times.count) / Double(count) * 100).rounded())
@@ -327,21 +339,37 @@ extension ProbeRunner {
     }
 }
 
-enum PingError: Error { case resolve, socket(String) }
+enum PingError: Error { case socket(String) }
 
 /// Blocking ICMP echo over a `SOCK_DGRAM` socket. Run off the main thread.
 enum Pinger {
-    static func run(host: String, count: Int) -> Result<[Double], PingError> {
+    /// One entry of the getaddrinfo list, copied out so it outlives `freeaddrinfo`.
+    struct Address: @unchecked Sendable {
+        var family: Int32
+        var storage = sockaddr_storage()
+        var length: socklen_t
+    }
+
+    /// Every address of `host` in getaddrinfo's order; empty when it does not resolve. Blocks.
+    static func resolve(_ host: String) -> [Address] {
         var hints = addrinfo()
         hints.ai_socktype = SOCK_DGRAM
         var list: UnsafeMutablePointer<addrinfo>?
-        guard getaddrinfo(host, nil, &hints, &list) == 0, let first = list else { return .failure(.resolve) }
+        guard getaddrinfo(host, nil, &hints, &list) == 0, let first = list else { return [] }
         defer { freeaddrinfo(list) }
-        let family = first.pointee.ai_family
+        return sequence(first: first, next: { $0.pointee.ai_next }).compactMap { entry in
+            guard let source = entry.pointee.ai_addr else { return nil }
+            var address = Address(family: entry.pointee.ai_family, length: entry.pointee.ai_addrlen)
+            memcpy(&address.storage, source, Int(entry.pointee.ai_addrlen))
+            return address
+        }
+    }
+
+    static func run(_ target: Address, count: Int) -> Result<[Double], PingError> {
+        let family = target.family
         let v6 = family == AF_INET6
-        var address = sockaddr_storage()
-        memcpy(&address, first.pointee.ai_addr, Int(first.pointee.ai_addrlen))
-        let length = first.pointee.ai_addrlen
+        var address = target.storage
+        let length = target.length
 
         let fd = socket(family, SOCK_DGRAM, v6 ? IPPROTO_ICMPV6 : IPPROTO_ICMP)
         guard fd >= 0 else { return .failure(.socket(String(cString: strerror(errno)))) }

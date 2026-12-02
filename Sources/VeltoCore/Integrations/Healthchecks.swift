@@ -20,8 +20,9 @@ public struct Healthchecks: Integration {
         URLText.cut(url, at: ["/projects/", "/api/v", "/checks/"])
     }
 
+    /// The project list: the key's page is `/projects/<uuid>/settings/`, which Velto can't know.
     public func keyHelp(for source: Source) -> KeyHelp? {
-        guard let base = source.baseURL ?? defaultURL, let url = URL(string: base + "/projects/") else { return nil }
+        guard let base = source.baseURL ?? defaultURL, let url = URL(string: base) else { return nil }
         return KeyHelp(url: url, text: "Project → Settings → API Access. Choose the read-only key.")
     }
 

@@ -46,6 +46,9 @@ extension Source {
     /// Has what its kind needs: a usable URL, or for probes at least one target. Incomplete sources are skipped by the poller
     /// and left out of the snapshot.
     public var isComplete: Bool { kind.integration.isComplete(self) }
+    /// What an incomplete source still needs. A URL that doesn't parse comes first, so a CI source with its
+    /// repositories filled in doesn't ask for a repository.
+    public var incompleteHint: String { kind.needsURL && baseURL == nil ? "Needs a URL" : kind.incompleteHint }
     /// Checked on every refresh: filled in and not switched off.
     public var isActive: Bool { enabled && isComplete }
 

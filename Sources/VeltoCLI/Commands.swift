@@ -445,7 +445,10 @@ func applySourceOptions(_ source: inout Source) {
     if let command = option("--command") { source.command = command }
     for repo in options("--repo") where !source.repos.contains(repo) { source.repos.append(repo) }
     for repo in options("--remove-repo") { source.repos.removeAll { $0.caseInsensitiveCompare(repo) == .orderedSame } }
-    if let value = option("--watch-targets") { source.watchTargets = onOff(value, "--watch-targets") }
+    if let value = option("--watch-targets") {
+        guard source.kind.supportsScrapeTargets else { fail("--watch-targets is for Prometheus sources") }
+        source.watchTargets = onOff(value, "--watch-targets")
+    }
     for spec in options("--probe") {
         guard let colon = spec.firstIndex(of: ":"), let type = Probe.Kind(rawValue: spec[..<colon].lowercased()) else {
             fail("--probe takes TYPE:TARGET, with TYPE one of " + Probe.Kind.allCases.map(\.rawValue).joined(separator: ", "))
@@ -679,7 +682,8 @@ Options:
   --repo OWNER/REPO[@BRANCH]  --remove-repo OWNER/REPO       CI sources
   --probe TYPE:TARGET  --remove-probe TARGET                  http, tcp, tls, dns, ping or ssh
   --query PROMQL [--query-name NAME] [--unit percent|bytes|seconds|days] [--below] [--warn N] [--crit N]
-  --remove-query NAME  --watch-targets on|off                 Prometheus and Mimir
+  --remove-query NAME                                         Prometheus and Mimir
+  --watch-targets on|off                                      Prometheus
   --metric cpu|disk|battery=on|off|WARN/CRIT  --metric memory|thermal=on|off   This Mac
   --warn N --crit N --limits on|off                           ChatGPT and Claude plans (% used)
 """

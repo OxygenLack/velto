@@ -93,7 +93,7 @@ final class RemoteControl {
             }
             try monitor.save(source: source)
             return (isNew ? "Added " : "Saved ") + source.displayName
-                + (source.isComplete ? "" : " · " + source.kind.integration.incompleteHint.lowercased())
+                + (source.isComplete ? "" : " · " + source.incompleteHint.lowercased())
         case .removeSource(let id):
             let removed = try source(id)
             monitor.remove(source: id)

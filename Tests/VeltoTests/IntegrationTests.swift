@@ -169,6 +169,22 @@ import Testing
         #expect(Statuspage.presets.count == 10 && Statuspage.presets.allSatisfy { sp.normalize($0.url) == $0.url }, "presets are clean base URLs")
     }
 
+    @Test("#70: help texts point at what's really missing") func helpTexts() throws {
+        let github = SourceKind.githubActions.integration
+        #expect(github.normalize("ghe.example.com/api/v3") == "https://ghe.example.com/api/v3", "a bare Enterprise host gets https://")
+        #expect(github.normalize("github.com") == "https://api.github.com")
+        #expect(github.normalize("") == "")
+
+        let keyHelp = try #require(SourceKind.healthchecks.integration.keyHelp(for: Source(kind: .healthchecks, url: "https://hc.example.com")))
+        #expect(keyHelp.url.absoluteString == "https://hc.example.com", "no /projects/ route exists")
+
+        let badURL = Source(kind: .githubActions, url: "ftp://ghe.example.com", repos: ["o/r"])
+        #expect(!badURL.isComplete && badURL.incompleteHint == "Needs a URL")
+        #expect(Source(kind: .githubActions, url: "https://api.github.com").incompleteHint == "Needs a repository")
+        #expect(Source(kind: .gitlab, url: "ftp://gitlab.example.com", repos: ["g/p"]).incompleteHint == "Needs a URL")
+        #expect(Source(kind: .probes).incompleteHint == "Needs a probe")
+    }
+
     @Test("Uptime Kuma, Gatus, Healthchecks") func uptime() throws {
         let kuma = #"""
         # HELP monitor_status Monitor Status (1 = UP, 0= DOWN, 2= PENDING, 3= MAINTENANCE)
@@ -229,7 +245,7 @@ import Testing
               && hcSource.request(credentials: Credentials(token: "k"))?.value(forHTTPHeaderField: "Authorization") == nil, "X-Api-Key header")
         #expect(hcSource.alertsURL()?.absoluteString == "https://healthchecks.io/api/v3/checks/" && SourceKind.healthchecks.defaultURL == "https://healthchecks.io", "healthchecks endpoint and default")
         hcSource.url = "https://hc.lan"
-        #expect(SourceKind.healthchecks.integration.keyHelp(for: hcSource)?.url.absoluteString == "https://hc.lan/projects/", "self-hosted key link")
+        #expect(SourceKind.healthchecks.integration.keyHelp(for: hcSource)?.url.absoluteString == "https://hc.lan", "self-hosted key link (#70)")
 
         let roundTrip = try Store.decoder.decode(Source.self, from: Store.encoder.encode(hcSource))
         #expect(roundTrip.auth == .apiKey, "apiKey round-trips")

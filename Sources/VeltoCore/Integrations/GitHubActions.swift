@@ -16,10 +16,12 @@ public struct GitHubActions: RepoHost {
     public func endpoint(for source: Source) -> URL? { source.baseURL.flatMap(URL.init(string:)) }
     public func isComplete(_ source: Source) -> Bool { source.baseURL != nil && source.repos.contains { CIRepo.parse($0) != nil } }
 
-    /// github.com itself pasted becomes the API; GitHub Enterprise URLs are left as typed (`https://<host>/api/v3`).
+    /// github.com itself pasted becomes the API; GitHub Enterprise URLs are left as typed (`https://<host>/api/v3`),
+    /// with `https://` added to a bare host.
     public func normalize(_ url: String) -> String {
+        let url = URLText.withScheme(url)
         let origin = URLText.origin(url)
-        return origin == "https://github.com" || origin == "https://www.github.com" ? "https://api.github.com" : URLText.trimmed(url)
+        return origin == "https://github.com" || origin == "https://www.github.com" ? "https://api.github.com" : url
     }
 
     public func keyHelp(for source: Source) -> KeyHelp? {

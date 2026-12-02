@@ -28,7 +28,7 @@ public struct Source: Codable, Identifiable, Hashable, Sendable {
     public var name: String
     public var kind: SourceKind
     public var url: String
-    /// Mimir or Loki tenant, sent as X-Scope-OrgID.
+    /// Mimir, Loki or Alertmanager tenant, sent as X-Scope-OrgID; a Grafana organization ID, sent as X-Grafana-Org-Id.
     public var orgID: String
     public var auth: AuthMethod
     public var username: String
@@ -71,6 +71,9 @@ public struct Source: Codable, Identifiable, Hashable, Sendable {
     public var exploreDatasource: String
     /// Where relative alert links such as `/graph?g0.expr=…` resolve, e.g. the Prometheus or Mimir UI.
     public var generatorBaseURL: String
+    /// Grafana only: UID of the Alertmanager data source to read. Empty reads Grafana's built-in
+    /// Alertmanager, which holds Grafana-managed alerts only.
+    public var datasourceUID: String
 
     public init(id: UUID = UUID(), name: String = "", kind: SourceKind = .prometheus, url: String = "",
                 orgID: String = "", auth: AuthMethod = .none, username: String = "", tokenCommand: String = "",
@@ -80,7 +83,7 @@ public struct Source: Codable, Identifiable, Hashable, Sendable {
                 repos: [String] = [], enabled: Bool = true, notify: NotifyLevel = .all,
                 planLimit: MetricSetting = PlanUsage.defaultLimit, refreshSeconds: Int? = nil, command: String = "",
                 countInMenuBar: Bool = true, menuBarMinSeverity: Severity? = nil,
-                exploreURL: String = "", exploreDatasource: String = "", generatorBaseURL: String = "") {
+                exploreURL: String = "", exploreDatasource: String = "", generatorBaseURL: String = "", datasourceUID: String = "") {
         self.id = id; self.name = name; self.kind = kind; self.url = url; self.orgID = orgID; self.auth = auth
         self.username = username; self.tokenCommand = tokenCommand; self.skipTLSVerify = skipTLSVerify; self.linkURL = linkURL
         self.requires = requires
@@ -100,6 +103,7 @@ public struct Source: Codable, Identifiable, Hashable, Sendable {
         self.exploreURL = exploreURL
         self.exploreDatasource = exploreDatasource
         self.generatorBaseURL = generatorBaseURL
+        self.datasourceUID = datasourceUID
     }
 
     // Every field but id is optional on disk, so a hand-edited or older config still loads.
@@ -134,6 +138,7 @@ public struct Source: Codable, Identifiable, Hashable, Sendable {
         exploreURL = try c.decodeIfPresent(String.self, forKey: .exploreURL) ?? ""
         exploreDatasource = try c.decodeIfPresent(String.self, forKey: .exploreDatasource) ?? ""
         generatorBaseURL = try c.decodeIfPresent(String.self, forKey: .generatorBaseURL) ?? ""
+        datasourceUID = try c.decodeIfPresent(String.self, forKey: .datasourceUID) ?? ""
     }
 
     public var displayName: String { name.isEmpty ? (URL(string: url)?.host ?? (kind.needsURL ? "Untitled" : kind.label)) : name }

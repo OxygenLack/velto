@@ -341,7 +341,8 @@ func sourceShow() {
     var rows: [(String, String)] = [("id", source.id.uuidString.lowercased()), ("kind", "\(source.kind.rawValue) · \(source.kind.label)"),
                                     ("status", sourceLine(source, config))]
     if source.kind.integration.needsURL { rows.append(("url", source.url)) }
-    if !source.orgID.isEmpty { rows.append(("tenant", source.orgID)) }
+    if !source.orgID.isEmpty { rows.append((source.kind == .grafana ? "org" : "tenant", source.orgID)) }
+    if !source.datasourceUID.isEmpty { rows.append(("data source", source.datasourceUID)) }
     if !source.kind.integration.authMethods.isEmpty {
         rows.append(("auth", source.auth.label + (source.auth == .command ? " · \(source.tokenCommand)" : "")
                      + (source.auth == .basic ? " · \(source.username)" : "")))
@@ -418,6 +419,7 @@ func applySourceOptions(_ source: inout Source) {
     if let explore = option("--explore-url") { source.exploreURL = explore }
     if let datasource = option("--explore-datasource") { source.exploreDatasource = datasource }
     if let base = option("--generator-base-url") { source.generatorBaseURL = base }
+    if let uid = option("--datasource-uid") { source.datasourceUID = uid }
     if let requires = option("--requires") {
         guard let condition = Parse.condition(requires, current: source.requires) else { fail("--requires command: needs a command, e.g. command:'pgrep -q openconnect'") }
         source.requires = condition
@@ -666,7 +668,7 @@ Usage:
 SOURCE is a name or the start of an id from velto sources.
 
 Options:
-  --name NAME  --url URL  --org TENANT  --link URL
+  --name NAME  --url URL  --org TENANT|ORG-ID  --link URL
   --auth none|bearer|command|basic|api-key  --username USER  --token-command CMD
   --secret-stdin                         also store a secret read from stdin
   --skip-tls on|off  --requires vpn|HOST|command:CMD|none  --interval default|15s|5m|1h  --notify all|critical|off
@@ -674,6 +676,7 @@ Options:
   --min-severity all|info|warning|critical   only this severity or worse counts in the menu bar
   --explore-url URL  --explore-datasource UID               open alert expressions in Grafana Explore
   --generator-base-url URL               resolves relative alert links (Alertmanager and Grafana)
+  --datasource-uid UID                   Grafana: read this Alertmanager data source (empty: Grafana's own)
   --context NAME                         Docker context
   --command CMD                          what a command source runs: prints a number or JSON items
   --repo OWNER/REPO[@BRANCH]  --remove-repo OWNER/REPO       CI sources

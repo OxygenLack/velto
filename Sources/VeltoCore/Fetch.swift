@@ -75,7 +75,7 @@ extension Source {
             request.setValue("Basic \(pair)", forHTTPHeaderField: "Authorization")
         }
         let tenant = orgID.trimmingCharacters(in: .whitespaces)
-        if kind.usesTenant, !tenant.isEmpty { request.setValue(tenant, forHTTPHeaderField: "X-Scope-OrgID") }
+        if kind.usesTenant, !tenant.isEmpty { request.setValue(tenant, forHTTPHeaderField: kind.tenantHeader) }
     }
 }
 

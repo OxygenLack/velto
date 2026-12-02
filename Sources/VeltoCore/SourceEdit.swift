@@ -22,7 +22,7 @@ extension Source {
         take(\.skipTLSVerify); take(\.linkURL); take(\.requires); take(\.queries); take(\.watchTargets); take(\.probes)
         take(\.thisMac); take(\.dockerContext); take(\.repos); take(\.enabled); take(\.notify); take(\.planLimit)
         take(\.refreshSeconds); take(\.command); take(\.countInMenuBar); take(\.menuBarMinSeverity)
-        take(\.exploreURL); take(\.exploreDatasource); take(\.generatorBaseURL)
+        take(\.exploreURL); take(\.exploreDatasource); take(\.generatorBaseURL); take(\.datasourceUID)
         return merged
     }
 
@@ -82,6 +82,7 @@ extension Source {
         if kind != .command { s.command = "" }
         if !kind.supportsExploreLinks { s.exploreURL = ""; s.exploreDatasource = ""; s.generatorBaseURL = "" }
         if kind.group != .ci { s.repos = [] }
+        s.datasourceUID = kind == .grafana ? s.datasourceUID.trimmingCharacters(in: .whitespaces) : ""
         if !kind.isPlan { s.planLimit = PlanUsage.defaultLimit }
         s.refreshSeconds = s.refreshSeconds.map { max(5, $0) }
         return s
@@ -95,6 +96,9 @@ extension Source {
             throw SourceError("\(kind.label) supports " + methods.map(\.label).joined(separator: ", ").lowercased())
         }
         if let seconds = refreshSeconds, seconds < 5 { throw SourceError("the interval must be at least 5 seconds") }
+        if kind == .grafana, !Self.validDatasourceUID(datasourceUID) {
+            throw SourceError("a data source UID takes letters, digits, - and _ only")
+        }
         if kind.needsURL {
             let url = normalized().url
             if !url.isEmpty, URL(string: url)?.host?.isEmpty != false { throw SourceError("\"\(self.url)\" isn't a URL") }

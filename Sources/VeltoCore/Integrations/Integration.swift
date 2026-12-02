@@ -18,8 +18,10 @@ public protocol Integration: Sendable {
     var incompleteHint: String { get }
     /// The methods the editor offers. Empty hides the Authentication section.
     var authMethods: [AuthMethod] { get }
-    /// Whether to expose a tenant field and send its value as `X-Scope-OrgID`.
+    /// Whether to expose a tenant field and send its value in `tenantHeader`.
     var usesTenant: Bool { get }
+    /// The header the tenant goes in. Default: `X-Scope-OrgID`.
+    var tenantHeader: String { get }
     /// Built-in environment variable names for basic auth, used when no Keychain secret or explicit
     /// username was supplied and the source's host is the one `addressEnvironment` names.
     var credentialEnvironment: (secret: String?, user: String?) { get }
@@ -83,6 +85,7 @@ extension Integration {
     public var incompleteHint: String { needsURL ? "Needs a URL" : "Incomplete" }
     public var authMethods: [AuthMethod] { [.none, .bearer, .command, .basic] }
     public var usesTenant: Bool { false }
+    public var tenantHeader: String { "X-Scope-OrgID" }
     public var credentialEnvironment: (secret: String?, user: String?) { (nil, nil) }
     public var bearerEnvironment: String? { nil }
     public var addressEnvironment: String? { nil }
@@ -129,6 +132,7 @@ extension SourceKind {
     public var checksOnly: Bool { integration.checksOnly }
     public var authMethods: [AuthMethod] { integration.authMethods }
     public var usesTenant: Bool { integration.usesTenant }
+    public var tenantHeader: String { integration.tenantHeader }
     public var defaultURL: String? { integration.defaultURL }
     public var urlPrompt: String { integration.urlPrompt }
     public var incompleteHint: String { integration.incompleteHint }

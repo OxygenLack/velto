@@ -16,7 +16,7 @@ To import later, use **Settings → Pulse → Import**. The import carries over 
 |---|---|
 | Prometheus | `/api/v1/alerts` |
 | Grafana Mimir | `/prometheus/api/v1/alerts` (tenant sent as `X-Scope-OrgID`) |
-| Grafana Alerting | `/api/alertmanager/grafana/api/v2/alerts` |
+| Grafana Alerting | `/api/alertmanager/grafana/api/v2/alerts`: Grafana's built-in Alertmanager, which holds **Grafana-managed alerts only**. Set **Data source UID** (`--datasource-uid`) to read an Alertmanager data source instead (`/api/alertmanager/<uid>/api/v2/alerts`), e.g. the Mimir Alertmanager that data source-managed rules send to. Rules of a Mimir, Loki or Prometheus ruler can also be added as their own source. **Organization ID** (`--org`) is sent as `X-Grafana-Org-Id` |
 | Alertmanager | `/api/v2/alerts` (standalone, e.g. `https://alertmanager.example.com`) |
 | Grafana Loki | `/prometheus/api/v1/alerts` for firing ruler alerts, plus a **Ready** check from `/ready` (tenant sent as `X-Scope-OrgID`; username and password or bearer token). A gateway that hides `/ready` leaves the check unknown, not critical |
 | Mimir Alertmanager | type Alertmanager with `https://mimir.example.com/alertmanager`; tenant sent as `X-Scope-OrgID` |
@@ -311,6 +311,7 @@ velto source edit Prod --requires 'command:pgrep -q openconnect'   # vpn, a host
 velto source edit Prod --query 'count(up == 0) or vector(0)' --query-name 'Targets down' --crit 0
 velto source edit "This Mac" --metric cpu=80/95 --metric thermal=off
 velto source edit Alerts --explore-url https://grafana.example.com --explore-datasource mimir-prod   # Alertmanager alerts open in Explore
+velto source edit Grafana --datasource-uid mimir-alertmanager --org 2   # read an Alertmanager data source in organization 2
 velto source show Prod                        # its settings (--json for all of them)
 velto source test Prod                        # check once, nothing saved
 velto source secret Prod                      # store a token, password or key (prompted, or from stdin)

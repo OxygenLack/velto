@@ -83,8 +83,14 @@ struct SourceEditor: View {
                     }
                 }
                 if source.kind.usesTenant {
-                    GlassRow(label: "Tenant", detail: "Sent as X-Scope-OrgID") {
+                    GlassRow(label: source.kind == .grafana ? "Organization ID" : "Tenant", detail: "Sent as \(source.kind.tenantHeader)") {
                         TextField("", text: $source.orgID, prompt: Text("Optional")).glassField().frame(width: 360)
+                    }
+                }
+                if source.kind == .grafana {
+                    GlassRow(label: "Data source UID", detail: Source.validDatasourceUID(source.datasourceUID)
+                             ? "An Alertmanager data source. Empty reads Grafana's own." : "Letters, digits, dashes and underscores only") {
+                        TextField("", text: $source.datasourceUID, prompt: Text("Optional")).glassField().frame(width: 360)
                     }
                 }
             }
@@ -412,6 +418,9 @@ struct SourceEditor: View {
             return source.kind == .alertmanager
                 ? "Enter the base URL, e.g. https://alertmanager.example.com or https://mimir.example.com/alertmanager"
                 : "Enter the base URL, starting with https://. Pasting a page URL works too."
+        }
+        if source.kind == .grafana, source.datasourceUID.trimmingCharacters(in: .whitespaces).isEmpty {
+            return "Velto reads \(url.absoluteString). Grafana-managed alerts only. Set a data source UID to read an Alertmanager data source."
         }
         return "Velto reads \(url.absoluteString)"
     }

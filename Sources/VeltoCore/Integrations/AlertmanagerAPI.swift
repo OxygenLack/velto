@@ -17,20 +17,37 @@ extension Source {
     }
 }
 
+extension Source {
+    /// The Alertmanager a Grafana source reads: the data source UID, or `grafana` for the built-in one.
+    var grafanaAlertmanager: String {
+        let uid = datasourceUID.trimmingCharacters(in: .whitespaces)
+        return uid.isEmpty ? "grafana" : uid
+    }
+
+    /// Grafana UIDs are letters, digits, `-` and `_`; anything else would change the request path.
+    public static func validDatasourceUID(_ uid: String) -> Bool {
+        uid.trimmingCharacters(in: .whitespaces).allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
+    }
+}
+
 /// Grafana Alerting and Alertmanager: both answer the Alertmanager v2 API, where Velto can also silence.
 struct AlertmanagerAPI: SilenceIntegration {
     let kind: SourceKind
     var label: String { kind == .grafana ? "Grafana Alerting" : "Alertmanager" }
     var group: IntegrationGroup { .alerting }
     var urlPrompt: String { kind == .grafana ? "https://grafana.example.com" : "https://alertmanager.example.com" }
-    var usesTenant: Bool { kind == .alertmanager }
+    /// Alertmanager: a Mimir tenant. Grafana: the organization, for a login that belongs to several.
+    var usesTenant: Bool { true }
+    var tenantHeader: String { kind == .grafana ? "X-Grafana-Org-Id" : "X-Scope-OrgID" }
 
+    /// Grafana proxies every Alertmanager data source under `/api/alertmanager/<uid>`; `grafana` is its
+    /// built-in one, which only holds Grafana-managed alerts.
     func alertmanagerBase(for source: Source) -> String {
-        (source.baseURL ?? "") + (kind == .grafana ? "/api/alertmanager/grafana" : "")
+        (source.baseURL ?? "") + (kind == .grafana ? "/api/alertmanager/" + source.grafanaAlertmanager : "")
     }
 
     func endpoint(for source: Source) -> URL? {
-        guard source.baseURL != nil else { return nil }
+        guard source.baseURL != nil, kind != .grafana || Source.validDatasourceUID(source.datasourceUID) else { return nil }
         return URL(string: alertmanagerBase(for: source) + "/api/v2/alerts?active=true&silenced=false&inhibited=false")
     }
 

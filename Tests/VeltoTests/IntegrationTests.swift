@@ -34,10 +34,42 @@ import Testing
         #expect(IntegrationGroup.allCases.allSatisfy { !$0.kinds.isEmpty }, "every group has at least one kind")
     }
 
+    @Test("#35: Grafana reads an Alertmanager data source by UID, with an organization") func grafanaDatasource() throws {
+        let builtIn = Source(kind: .grafana, url: "https://g.example.com")
+        #expect(builtIn.alertsURL()?.absoluteString == "https://g.example.com/api/alertmanager/grafana/api/v2/alerts?active=true&silenced=false&inhibited=false", "empty UID keeps the built-in Alertmanager")
+        let mimir = Source(kind: .grafana, url: "https://g.example.com", orgID: "2", datasourceUID: "mimir-am_1")
+        #expect(mimir.alertsURL()?.absoluteString == "https://g.example.com/api/alertmanager/mimir-am_1/api/v2/alerts?active=true&silenced=false&inhibited=false", "UID path")
+        #expect(mimir.alertmanagerBase == "https://g.example.com/api/alertmanager/mimir-am_1", "silences use the same Alertmanager")
+        let request = try #require(mimir.request(credentials: Credentials()))
+        #expect(request.value(forHTTPHeaderField: "X-Grafana-Org-Id") == "2" && request.value(forHTTPHeaderField: "X-Scope-OrgID") == nil, "Grafana sends its org header")
+        let am = try #require(Source(kind: .alertmanager, url: "https://am.example.com", orgID: "t").request(credentials: Credentials()))
+        #expect(am.value(forHTTPHeaderField: "X-Scope-OrgID") == "t" && am.value(forHTTPHeaderField: "X-Grafana-Org-Id") == nil, "Alertmanager keeps the tenant header")
+
+        let bad = Source(kind: .grafana, url: "https://g.example.com", datasourceUID: "../admin")
+        #expect(bad.alertsURL() == nil && !bad.isComplete, "an invalid UID never reaches the path")
+        #expect(throws: SourceError.self) { try bad.validate() }
+        #expect(Source(kind: .alertmanager, url: "https://am.example.com", datasourceUID: "x").normalized().datasourceUID.isEmpty, "UID is Grafana only")
+        let old = try Store.decoder.decode(Source.self, from: Data(#"{"kind":"grafana","url":"https://g.example.com"}"#.utf8))
+        #expect(old.datasourceUID.isEmpty && old.alertsURL() == builtIn.alertsURL(), "an older config decodes unchanged")
+        var edited = old; edited.datasourceUID = "mimir-am"
+        #expect(old.applying(edit: old, edited).datasourceUID == "mimir-am" && Source.connectionChanged(old, edited), "the editor saves it and resets the snapshot")
+
+        // A data source-managed alert as Mimir's Alertmanager returns it through Grafana's proxy.
+        let proxied = Data(#"""
+        [{"labels":{"alertname":"KubePodCrashLooping","namespace":"payments","severity":"warning","cluster":"eu1"},
+          "annotations":{"summary":"Pod is crash looping","runbook_url":"https://runbooks.example.com/crash"},
+          "startsAt":"2027-01-15T06:00:00Z","endsAt":"2027-01-15T07:00:00Z","fingerprint":"9a1b",
+          "generatorURL":"https://mimir.example.com/prometheus/graph?g0.expr=up","receivers":[{"name":"team"}],
+          "status":{"state":"active","silencedBy":[],"inhibitedBy":[],"mutedBy":[]},"updatedAt":"2027-01-15T06:01:00Z"}]
+        """#.utf8)
+        let alert = try #require(try AlertParser.alertmanagerV2(proxied).first)
+        #expect(alert.id == "9a1b" && alert.name == "KubePodCrashLooping" && alert.severity == .warning && alert.target == "payments", "data source alert parses")
+    }
+
     @Test("Source capabilities follow their connector") func capabilities() {
         let kinds = SourceKind.allCases
         #expect(kinds.filter(\.canSilence) == [.grafana, .alertmanager])
-        #expect(kinds.filter(\.usesTenant) == [.mimir, .alertmanager, .loki])
+        #expect(kinds.filter(\.usesTenant) == [.mimir, .grafana, .alertmanager, .loki])
         #expect(kinds.filter(\.supportsPinnedQueries) == [.prometheus, .mimir])
         #expect(kinds.filter(\.supportsScrapeTargets) == [.prometheus])
 

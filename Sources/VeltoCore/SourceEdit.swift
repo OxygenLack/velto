@@ -3,6 +3,13 @@ import Foundation
 /// Rules for changing sources from the app: the editor, "Add Source" and the snapshot reset. Kept here,
 /// out of the app target, so the checks can pin them down.
 extension Source {
+    /// Another scheme, host or port. The stored secret belongs to the old server.
+    public static func serverChanged(_ old: Source, _ new: Source) -> Bool {
+        let a = URLText.trimmed(old.url), b = URLText.trimmed(new.url)
+        guard a.lowercased() != b.lowercased() else { return false }
+        return !EnvironmentCredentials.sameServer(a, b)
+    }
+
     /// `self` with every field that differs between `old` and `new` taken from `new`. The editor saves
     /// this way, so a field it did not touch keeps what another writer (the menu, the CLI) set meanwhile.
     /// A new stored property must be listed here too, or edits to it are never saved.

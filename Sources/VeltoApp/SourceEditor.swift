@@ -66,7 +66,8 @@ struct SourceEditor: View {
                     }
                 }
                 if source.kind.needsURL {
-                    GlassRow(label: "URL") {
+                    GlassRow(label: "URL", detail: source.hasUserInfo
+                             ? "Remove the user and password from the URL: Velto won't use it. Put them under Authentication." : nil) {
                         TextField("", text: $source.url, prompt: Text(source.kind.urlPrompt)).glassField().frame(width: 360)
                             .focused($urlFocused)
                             .onSubmit(normalizeURL)
@@ -969,8 +970,10 @@ struct SettingsForm: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             let added = try monitor.importSources(try Data(contentsOf: url))
-            backupNote = added == 0 ? "Nothing new: every source in \(url.lastPathComponent) is already here."
-                : "Imported \(Format.count(added, "source")). Add tokens or passwords in each source's editor."
+            let off = added.filter(Backup.needsReview).count
+            backupNote = added.isEmpty ? "Nothing new: every source in \(url.lastPathComponent) is already here."
+                : "Imported \(Format.count(added.count, "source")). Add tokens or passwords in each source's editor."
+                    + (off > 0 ? " \(Format.count(off, "source")) with a token command or skipped TLS check \(off == 1 ? "is" : "are") switched off: review and turn on." : "")
         } catch {
             backupNote = "That file isn't a Velto backup or config.json."
         }

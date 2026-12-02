@@ -30,7 +30,11 @@ Allow Velto notifications in macOS System Settings if you want to be notified wh
 
 **Silence upstream:** for Alertmanager and Grafana Alerting sources, right-click an alert → Silence Upstream (1 hour, 4 hours, until 09:00 tomorrow). The silence matches the alert's exact label set, is created by your macOS user name with the comment "Silenced from Velto", and can be undone for 10 seconds. Prometheus and Mimir rulers don't know which Alertmanager routes their alerts, so the action isn't offered there; use a local snooze instead.
 
-Authentication can be a bearer token, a token command (for example `az account get-access-token --query accessToken -o tsv`, run in your login shell before each check), username and password, or an API key. Each source type offers only the methods its service supports, and API keys are sent the way that service expects. Tokens, passwords and keys are stored in your Keychain, never in the config file. Next to each key field, **Get a key** opens the page where you create one.
+Authentication can be a bearer token, a token command (for example `az account get-access-token --query accessToken -o tsv`, run in your login shell before each check), username and password, or an API key. Each source type offers only the methods its service supports, and API keys are sent the way that service expects. Tokens, passwords and keys are stored in your Keychain, never in the config file. Next to each key field, **Get a key** opens the page where you create one. A token command's token is the last line it prints, so a login shell's greeting before it does no harm. Put credentials under Authentication, not in the URL: a URL like `https://user:pass@host` is not used, and the editor says so.
+
+Mimir and Loki sources without a stored secret fall back to the variables `mimirtool` and `logcli` use, but only for the server those tools point at: `MIMIR_ADDRESS` or `LOKI_ADDR` must name the same scheme, host and port as the source. Basic auth reads `MIMIR_API_USER`/`MIMIR_API_KEY` or `LOKI_USERNAME`/`LOKI_PASSWORD`; bearer and API key auth read `MIMIR_AUTH_TOKEN` or `LOKI_BEARER_TOKEN`.
+
+Velto reads at most 10 MB per answer and keeps the first 1,000 alerts per source, with long annotations cut at 2,000 characters. Links in alerts open only when they are `http` or `https`.
 
 **Uptime Kuma:** create a key in Kuma under Settings → API Keys. Creating the first API key permanently turns off password access to `/metrics`, so anything else that scraped it with your password needs a key too. Up, maintenance and group monitors are ignored.
 
@@ -114,7 +118,7 @@ If the CLI is missing the source shows `docker not found · install Docker or Or
 
 **GitHub Actions** and **GitLab** sources watch your default branches. For each repository, the newest finished run of each GitHub workflow (or the newest GitLab pipeline) decides: if it failed, that's a critical alert that opens the run, and the next green run resolves it. Cancelled and skipped runs don't count.
 
-Setup takes a click when the CLI is signed in: with `gh` logged in, **Add Source → Suggested** shows **GitHub Actions · signed in as you**. It uses `gh auth token` as its token command, so Velto never stores the token. The repository checklist opens right away; tick the repos and press **Add**. GitLab appears when `glab` has a gitlab.com token.
+Setup takes a click when the CLI is signed in: with `gh` logged in, **Add Source → Suggested** shows **GitHub Actions · signed in as you**. It uses `gh auth token --hostname github.com` as its token command, so Velto never stores the token. The repository checklist opens right away; tick the repos and press **Add**. GitLab appears when `glab` has a gitlab.com token.
 
 - **Repositories:** paste a repo URL, a clone URL, a link to a workflow or pipeline page, or type `owner/repo` (`group/sub/project` on GitLab). Add `@branch` to watch a branch other than the default. **Add from Your Repositories** lists your 30 most recently active ones.
 - **Tokens:** GitHub needs a token, either the `gh` suggestion or a fine-grained token with **Actions: Read-only** and **Metadata: Read-only** on the watched repos. GitLab takes an API key, bearer token or token command with the `read_api` scope.
@@ -194,7 +198,7 @@ Velto needs two fresh successful polls after startup, sleep, a failed poll, or a
 - **Check interval:** each source's editor has **Check every**: Default (the interval in Settings → General) or its own, from 15 seconds to 1 hour. Check a CI repo or a status page every 15 minutes and a probe every 15 seconds. **Check Now** always checks every source.
 - **Duplicate** a source (editor header or right-click) for another tenant or environment; the stored token is copied too.
 - **Reorder** with Move Up and Move Down in the right-click menu. The order applies to the menu and `velto alerts`.
-- **Backup:** Settings → Backup exports sources as JSON and imports them on another Mac. Tokens and passwords stay in the Keychain and aren't exported; an import skips sources you already have and also accepts a `config.json`.
+- **Backup:** Settings → Backup exports sources as JSON and imports them on another Mac. Tokens and passwords stay in the Keychain and aren't exported; an import skips sources you already have and also accepts a `config.json`. Imported sources with a token command or **Skip TLS verification** are added switched off: check the command or setting in their editor, then turn them on.
 
 ## Work and home
 
@@ -217,7 +221,7 @@ velto history --since 7d --format csv > history.csv
 velto alerts --severity critical --format csv
 ```
 
-CSV columns, with dates in ISO 8601 UTC and fields quoted per RFC 4180:
+CSV columns, with dates in ISO 8601 UTC and fields quoted per RFC 4180. A field starting with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'`, so a spreadsheet shows it as text instead of running it as a formula:
 
 | Export | Columns |
 |---|---|
@@ -280,7 +284,7 @@ velto sources                                 # id, kind and state of each sourc
 velto source kinds                            # what you can add
 velto source add prometheus --name Prod --url https://prom.example.com --requires vpn
 velto source add mimir --url https://mimir.example.com --org team-a --auth bearer --secret-stdin < token.txt
-velto source add githubactions --token-command 'gh auth token' --repo owner/repo --repo owner/other@release
+velto source add githubactions --token-command 'gh auth token --hostname github.com' --repo owner/repo --repo owner/other@release
 velto source add probes --name Edge --probe http:https://example.com/health --probe tls:example.com
 velto source edit Prod --query 'count(up == 0) or vector(0)' --query-name 'Targets down' --crit 0
 velto source edit "This Mac" --metric cpu=80/95 --metric thermal=off
@@ -289,6 +293,8 @@ velto source test Prod                        # check once, nothing saved
 velto source secret Prod                      # store a token, password or key (prompted, or from stdin)
 velto source disable Prod                     # enable, duplicate, move Prod up|down, remove Prod --yes
 ```
+
+**What the CLI may do.** `velto` talks to the app over a socket, `control.sock` in Velto's folder (`~/Library/Application Support/co.varell.velto`), that only your macOS user can open. Each request carries a token from `control.token` next to it, which the app writes anew at every launch, and the app checks the caller's user id. Anything running as your user can therefore use `velto`, just as it could edit `config.json`. To keep such a program from quietly running commands or redirecting secrets, the app asks before it carries out four kinds of request from the terminal: a new or changed token command, a URL change to another host, scheme or port on a source with a stored secret, storing or deleting a secret (`velto source secret`, `--secret-stdin`), and `velto backup import`. The CLI prints `Confirm in Velto if it asks…` and waits up to 3 minutes. A URL change to another server deletes the source's stored secret, so it is never sent to the new host. The CLI and the app must be the same version.
 
 `velto source help` lists every option. For anything without one, edit the JSON: `velto source show Prod --json > prod.json`, change it, then `velto source apply prod.json`.
 

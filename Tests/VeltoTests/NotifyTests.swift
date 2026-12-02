@@ -247,3 +247,14 @@ extension VeltoHome {
         }
     }
 }
+
+@Suite struct ImportReviewTests {
+    @Test("#43: imported sources that run commands start switched off") func importDisabled() throws {
+        let command = Source(name: "AKS", kind: .prometheus, url: "https://aks.example.com", auth: .command, tokenCommand: "az account get-access-token")
+        let insecure = Source(name: "Lab", kind: .alertmanager, url: "https://lab.local", skipTLSVerify: true)
+        let plain = Source(name: "Plain", kind: .prometheus, url: "https://plain.example.com")
+        let added = try Backup.sources(from: try Backup.export([command, insecure, plain]), existing: [])
+        #expect(added.map(\.enabled) == [false, false, true])
+        #expect(added.map(\.tokenCommand)[0] == "az account get-access-token", "kept, for review")
+    }
+}

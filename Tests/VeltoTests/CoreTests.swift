@@ -218,3 +218,45 @@ extension CoreTests {
         #expect(!prod.isBlank)
     }
 }
+
+@Suite struct SanitizingTests {
+    @Test("#18: only http(s) alert links open") func safeURL() {
+        func alert(_ url: String) -> Alert { Alert(id: "a", name: "A", severity: .info, url: url) }
+        #expect(alert("file:///etc/hosts").safeURL == nil)
+        #expect(alert("smb://h/s").safeURL == nil)
+        #expect(alert("javascript:alert(1)").safeURL == nil)
+        #expect(alert("https://a.example/x").safeURL?.absoluteString == "https://a.example/x")
+    }
+
+    @Test("#19: xbar lines can't be given extra parameters") func xbarInjection() {
+        let bad = Alert(id: "x", name: "Disk\nbash=/bin/sh", severity: .critical, url: "https://x.io/ bash=/bin/sh")
+        let xbar = Render.xbar(snapshot([ok(prod, [bad])]), cli: "/bin/velto", now: now)
+        let row = xbar.split(separator: "\n").first { $0.hasPrefix("● ") }.map(String.init) ?? ""
+        #expect(!row.isEmpty && !row.contains("href") && !row.contains("\n"))
+        #expect(!xbar.split(separator: "\n").contains { $0.hasPrefix("bash=") }, "the name stays on one line")
+        #expect(row.hasPrefix("● Disk bash=/bin/sh"), "title text only: \(row)")
+        #expect(Render.clean("a\r\nb|c") == "a  b¦c")
+    }
+
+    @Test("#44: no escape sequences reach the terminal") func controls() {
+        let name = "a\u{1B}]0;x\u{07}b"
+        #expect(Format.stripControls(name) == "a]0;xb")
+        #expect(Format.stripControls("tab\there\u{9B}") == "tab here")
+        let alert = Alert(id: "e", name: name, severity: .warning, target: "db\u{1B}[2J")
+        var source = ok(prod, [alert])
+        source.error = nil
+        let text = Render.alerts(snapshot([source]), style: Render.Style(color: false), now: now)
+        #expect(!text.contains("\u{1B}") && !text.contains("\u{07}"))
+        #expect(text.contains("a]0;xb"))
+        let history = Render.history([HistoryEvent(at: now, sourceID: prod.id, source: "p\u{1B}", alertID: "e", name: name, kind: .fired)],
+                                     style: Render.Style(color: false), now: now)
+        #expect(!history.contains("\u{1B}") && !history.contains("\u{07}"))
+    }
+
+    @Test("#59: the token is the last line a token command prints") func tokenLine() throws {
+        #expect(try Shell.tokenLine("Agent pid 1\ntok") == "tok")
+        #expect(try Shell.tokenLine("  tok  \n\n") == "tok")
+        #expect(throws: FetchError.self) { try Shell.tokenLine("\n") }
+        #expect(throws: FetchError.self) { try Shell.tokenLine("to\u{1B}k") }
+    }
+}

@@ -36,19 +36,25 @@ enum Secrets {
     static func delete(_ id: UUID) { SecItemDelete(query(id) as CFDictionary) }
 
     static func credentials(for source: Source) async throws -> Credentials {
-        let names = source.kind.integration.credentialEnvironment
         switch source.auth {
         case .none: return Credentials()
         case .bearer, .apiKey:
-            let token = read(source.id)
-            return Credentials(token: token != nil ? token : await environment(names.secret))
+            if let token = read(source.id) { return Credentials(token: token) }
+            return Credentials(token: await environment(await fallbackNames(for: source)?.secret))
         case .basic:
+            let names = await fallbackNames(for: source)
             let stored = read(source.id)
-            let password = stored != nil ? stored : await environment(names.secret)
-            let user = source.username.isEmpty ? await environment(names.user) : nil
+            let password = stored != nil ? stored : await environment(names?.secret)
+            let user = source.username.isEmpty ? await environment(names?.user) : nil
             return Credentials(password: password, username: user)
         case .command: return Credentials(token: try await run(source.tokenCommand))
         }
+    }
+
+    /// The tool's variables apply only to the server its address variable names (see `EnvironmentCredentials`).
+    private static func fallbackNames(for source: Source) async -> (secret: String?, user: String?)? {
+        guard let addressName = source.kind.integration.addressEnvironment else { return nil }
+        return EnvironmentCredentials.names(for: source, address: await environment(addressName))
     }
 
     private static let cacheLock = NSLock()
@@ -65,7 +71,8 @@ enum Secrets {
         var value = ProcessInfo.processInfo.environment[name] ?? ""
         if value.isEmpty {
             let output = try? await Shell.execute(["printenv \(name) || fish -lc 'printenv \(name)'"], loginShell: true, timeout: 10)
-            if let output, output.status == 0 { value = output.stdout }
+            // A login shell may print its own lines first; the value is the last one.
+            if let output, output.status == 0 { value = (try? Shell.tokenLine(output.stdout)) ?? "" }
         }
         guard !value.isEmpty else { return nil }
         remember(value, name)
@@ -83,6 +90,6 @@ enum Secrets {
         guard output.status == 0, !output.stdout.isEmpty else {
             throw FetchError.credentials("Token command failed (exit \(output.status))" + (output.firstErrorLine.map { ": " + $0 } ?? ""))
         }
-        return output.stdout
+        return try Shell.tokenLine(output.stdout)
     }
 }

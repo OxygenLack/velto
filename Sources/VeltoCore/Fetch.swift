@@ -181,10 +181,30 @@ public enum Fetcher {
         let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         let data: Data, response: URLResponse
-        do { (data, response) = try await session.data(for: request) }
+        do {
+            let (bytes, answer) = try await session.bytes(for: request)
+            response = answer
+            if answer.expectedContentLength > Int64(responseLimit) { bytes.task.cancel(); throw tooLarge }
+            data = try await collect(bytes, limit: responseLimit)
+        }
         catch let error as URLError { throw FetchError.transport(message(for: error)) }
         guard let http = response as? HTTPURLResponse else { throw FetchError.unexpectedResponse }
         return (data, http.statusCode)
+    }
+
+    /// The most a source may answer with. A real alert list is far smaller; past this a broken or hostile
+    /// server would only eat memory.
+    public static let responseLimit = 10 * 1024 * 1024
+    static let tooLarge = FetchError.transport("Response too large · over 10 MB")
+
+    /// Reads a body up to `limit` bytes; one byte more throws.
+    public static func collect<S: AsyncSequence>(_ bytes: S, limit: Int) async throws -> Data where S.Element == UInt8 {
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < limit else { throw tooLarge }
+            data.append(byte)
+        }
+        return data
     }
 
     private static func message(for error: URLError) -> String {

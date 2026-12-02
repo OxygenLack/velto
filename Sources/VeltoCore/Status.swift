@@ -116,6 +116,23 @@ public struct Status: Equatable, Sendable {
 }
 
 public enum Format {
+    /// Server text made safe for a terminal, a CSV cell or an xbar line: tabs and line breaks become
+    /// spaces, every other C0 or C1 control character (ESC, BEL, …) is dropped, so a name can't move the
+    /// cursor, retitle the terminal or start a new xbar line.
+    public static func stripControls(_ text: String) -> String {
+        guard text.unicodeScalars.contains(where: isControl) else { return text }
+        var out = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars {
+            if scalar == "\t" || scalar == "\n" || scalar == "\r" { out.append(" ") }
+            else if !isControl(scalar) { out.append(scalar) }
+        }
+        return String(out)
+    }
+
+    private static func isControl(_ scalar: Unicode.Scalar) -> Bool {
+        scalar.value < 0x20 || (0x7F...0x9F).contains(scalar.value)
+    }
+
     /// Firing durations: "8m", "2h 5m", "3d 4h". Under a minute counts as "1m" so it never reads "0m".
     public static func duration(_ seconds: TimeInterval) -> String {
         // Int(_:) traps on NaN, infinity and values beyond its range.

@@ -93,6 +93,17 @@ public enum Shell {
         }
     }
 
+    /// The token in a token command's output: its last non-empty line, trimmed. A login shell can print
+    /// its own lines first ("Agent pid 123"), and the whole output must never become a header value.
+    public static func tokenLine(_ stdout: String) throws -> String {
+        let line = stdout.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.last { !$0.isEmpty } ?? ""
+        guard !line.isEmpty else { throw FetchError.credentials("Token command printed nothing") }
+        guard !line.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+            throw FetchError.credentials("Token command printed more than one line")
+        }
+        return line
+    }
+
     /// "docker" for `docker ps …` or `/usr/local/bin/docker`.
     static func commandName(_ arguments: [String]) -> String {
         let first = arguments.first?.split(separator: " ").first.map(String.init) ?? ""

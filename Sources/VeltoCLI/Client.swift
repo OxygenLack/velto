@@ -5,30 +5,29 @@ import VeltoCore
 /// isn't running: it is the only process that writes the config, reads the Keychain or calls a source.
 func send(_ command: Control.Command, timeout: TimeInterval = 20) -> String? {
     if !appIsRunning() { launchApp() }
+    var timeout = timeout
+    if mayAskFirst(command) {
+        // The app asks before it runs a new command, stores a secret or imports: give the user time to answer.
+        FileHandle.standardError.write(Data("Confirm in Velto if it asks…\n".utf8))
+        timeout = max(timeout, 180)
+    }
     let request = Control.Request(command: command)
-    guard let reply = exchange(request, timeout: timeout) else {
+    guard let reply = ControlSocket.exchange(request, timeout: timeout) else {
         fail("Velto didn't answer. Is it up to date? Check with: velto doctor")
     }
     if let error = reply.error { fail(error) }
     return reply.message
 }
 
-/// Sends a request and waits for the reply with the same id.
-private func exchange(_ request: Control.Request, timeout: TimeInterval) -> Control.Reply? {
-    final class Box: @unchecked Sendable { var reply: Control.Reply? }
-    let box = Box()
-    let center = DistributedNotificationCenter.default()
-    let observer = center.addObserver(forName: Control.replyNotification, object: nil, queue: nil) { note in
-        guard let reply = Control.decode(Control.Reply.self, from: note.userInfo), reply.id == request.id else { return }
-        box.reply = reply
+/// Whether the app may show a confirmation before carrying out `command` (see `Control.needsConfirmation`).
+private func mayAskFirst(_ command: Control.Command) -> Bool {
+    switch command {
+    case .setSecret, .importSources: return true
+    case .saveSource(let source):
+        let old = (try? Store.loadConfig())??.sources.first { $0.id == source.id }
+        return Control.needsConfirmation(source, old: old, hasSecret: true) != nil
+    default: return false
     }
-    defer { center.removeObserver(observer) }
-    center.postNotificationName(Control.requestNotification, object: nil, userInfo: Control.encode(request), deliverImmediately: true)
-    let deadline = Date().addingTimeInterval(timeout)
-    while box.reply == nil, Date() < deadline {
-        RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
-    }
-    return box.reply
 }
 
 /// The Velto.app this CLI ships in (Contents/Helpers/velto), so the app it starts speaks the same version;
@@ -49,7 +48,8 @@ private func launchApp() {
     NSWorkspace.shared.openApplication(at: url, configuration: configuration) { _, _ in }
     let deadline = Date().addingTimeInterval(15)
     while Date() < deadline {
-        if exchange(Control.Request(command: .ping), timeout: 0.5) != nil { return }
+        if ControlSocket.exchange(Control.Request(command: .ping), timeout: 0.5) != nil { return }
+        Thread.sleep(forTimeInterval: 0.2)
     }
     fail("started \(url.path), but it didn't answer within 15 seconds · an older Velto can't take commands; update it")
 }

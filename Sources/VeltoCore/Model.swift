@@ -432,10 +432,17 @@ public struct Alert: Codable, Hashable, Identifiable, Sendable {
         keys.lazy.compactMap { values[$0]?.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }
     }
 
-    private static func web(_ string: String?) -> URL? {
-        guard let string, let url = URL(string: string), url.scheme == "http" || url.scheme == "https", url.host != nil else { return nil }
+    /// An http(s) URL with a host, or nil. Text with whitespace or control characters is refused rather
+    /// than percent-encoded: it came from a server, and in an xbar line a space starts a new parameter.
+    public static func web(_ string: String?) -> URL? {
+        guard let string, !string.unicodeScalars.contains(where: { CharacterSet.whitespacesAndNewlines.contains($0) || CharacterSet.controlCharacters.contains($0) }),
+              let url = URL(string: string), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              url.host?.isEmpty == false else { return nil }
         return url
     }
+
+    /// The alert's own link, when it is safe to open: `file:`, `smb:` or an app scheme from a server never is.
+    public var safeURL: URL? { Self.web(url) }
 
     /// Only http(s): an annotation is free text, and a `file:` or app link should not open from one click.
     public var runbookURL: URL? { Self.web(Self.first(["runbook_url", "runbook", "playbook"], in: annotations)) }
@@ -460,7 +467,7 @@ extension Source {
         if let link = URL(string: linkURL), let scheme = link.scheme, let host = link.host {
             return "\(scheme)://\(host)" + (link.port.map { ":\($0)" } ?? "")
         }
-        return kind == .grafana ? url : nil
+        return kind == .grafana ? baseURL : nil
     }
 
     public func dashboardURL(for alert: Alert) -> URL? {

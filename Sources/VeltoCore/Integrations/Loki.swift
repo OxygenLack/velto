@@ -8,6 +8,8 @@ public struct Loki: Integration {
     public var label: String { "Grafana Loki" }
     public var usesTenant: Bool { true }
     public var credentialEnvironment: (secret: String?, user: String?) { ("LOKI_PASSWORD", "LOKI_USERNAME") }
+    public var bearerEnvironment: String? { "LOKI_BEARER_TOKEN" }
+    public var addressEnvironment: String? { "LOKI_ADDR" }
     public var group: IntegrationGroup { .alerting }
     public var urlPrompt: String { "https://loki.example.com" }
 

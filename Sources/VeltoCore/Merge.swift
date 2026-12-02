@@ -15,6 +15,10 @@ public struct MergeResult: Sendable {
 public enum SnapshotMerge {
     public static let resolvedWindow: TimeInterval = 3600
     public static let resolvedLimit = 20
+    /// Alerts kept per source. Parsers sort worst first, so a flood keeps what matters most.
+    public static let alertLimit = 1000
+    /// Characters kept of each annotation and summary: a runbook link fits, a pasted log does not.
+    public static let textLimit = 2000
 
     public static func merge(previous: SourceSnapshot, result: Result<[Alert], Error>, now: Date) -> MergeResult {
         merge(previous: previous, result: result.map { SourceResult(alerts: $0) }, now: now)
@@ -29,7 +33,7 @@ public enum SnapshotMerge {
             if case .failure(let error) = result { next.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription }
             return MergeResult(source: next, started: [], ended: [])
         }
-        let fresh = checked.alerts
+        let fresh = checked.alerts.prefix(alertLimit).map(trimmed)
         next.checks = checked.checks
         let hasBaseline = previous.lastSuccess != nil
         let known = Dictionary(previous.alerts.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -54,6 +58,14 @@ public enum SnapshotMerge {
         next.error = nil
         next.lastSuccess = now
         return MergeResult(source: next, started: started, ended: ended)
+    }
+
+    static func trimmed(_ alert: Alert) -> Alert {
+        var alert = alert
+        func cap(_ text: String) -> String { text.count > textLimit ? String(text.prefix(textLimit)) + "…" : text }
+        alert.summary = alert.summary.map(cap)
+        alert.annotations = alert.annotations.mapValues(cap)
+        return alert
     }
 
     static func prune(_ resolved: [ResolvedAlert], now: Date) -> [ResolvedAlert] {

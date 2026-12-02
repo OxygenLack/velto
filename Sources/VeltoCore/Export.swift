@@ -72,7 +72,11 @@ public enum Export {
     }
 
     /// RFC 4180: a field with a comma, quote or line break is quoted, and quotes inside are doubled.
+    /// A field a spreadsheet would read as a formula (`=`, `+`, `-`, `@`, tab, carriage return first)
+    /// gets a leading `'`, so an alert name from a server can't run one when the file is opened.
     public static func csvField(_ value: String) -> String {
+        var value = value
+        if let first = value.unicodeScalars.first, "=+-@\t\r".unicodeScalars.contains(first) { value = "'" + value }
         guard value.contains(where: { $0 == "," || $0 == "\"" || $0.isNewline }) else { return value }
         return "\"" + value.replacingOccurrences(of: "\"", with: "\"\"") + "\""
     }

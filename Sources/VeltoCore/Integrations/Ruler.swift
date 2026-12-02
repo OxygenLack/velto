@@ -11,6 +11,8 @@ struct Ruler: PrometheusQueryIntegration {
     var credentialEnvironment: (secret: String?, user: String?) {
         kind == .mimir ? ("MIMIR_API_KEY", "MIMIR_API_USER") : (nil, nil)
     }
+    var bearerEnvironment: String? { kind == .mimir ? "MIMIR_AUTH_TOKEN" : nil }
+    var addressEnvironment: String? { kind == .mimir ? "MIMIR_ADDRESS" : nil }
 
     /// Tolerates trailing slashes and a Mimir URL that already ends in `/prometheus`, the two most common
     /// copy-paste variants.

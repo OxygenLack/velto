@@ -20,8 +20,13 @@ public protocol Integration: Sendable {
     var authMethods: [AuthMethod] { get }
     /// Whether to expose a tenant field and send its value as `X-Scope-OrgID`.
     var usesTenant: Bool { get }
-    /// Built-in environment variable names used when no Keychain secret or explicit username was supplied.
+    /// Built-in environment variable names for basic auth, used when no Keychain secret or explicit
+    /// username was supplied and the source's host is the one `addressEnvironment` names.
     var credentialEnvironment: (secret: String?, user: String?) { get }
+    /// The variable holding a bearer token for the same tool, e.g. `MIMIR_AUTH_TOKEN`.
+    var bearerEnvironment: String? { get }
+    /// The variable naming the server those credentials belong to, e.g. `MIMIR_ADDRESS`.
+    var addressEnvironment: String? { get }
     /// The main URL Velto reads, shown in the editor. Nil when the source isn't usable yet or reads no URL.
     func endpoint(for source: Source) -> URL?
     func isComplete(_ source: Source) -> Bool
@@ -79,6 +84,8 @@ extension Integration {
     public var authMethods: [AuthMethod] { [.none, .bearer, .command, .basic] }
     public var usesTenant: Bool { false }
     public var credentialEnvironment: (secret: String?, user: String?) { (nil, nil) }
+    public var bearerEnvironment: String? { nil }
+    public var addressEnvironment: String? { nil }
     public var headers: [String: String] { [:] }
     public func isComplete(_ source: Source) -> Bool { endpoint(for: source) != nil }
     public func authorize(apiKey: String, _ request: inout URLRequest) {
@@ -172,12 +179,49 @@ public enum URLText {
     }
 }
 
+/// Which environment variables may stand in for a source's missing secret. A shell exports
+/// `MIMIR_API_KEY` or `LOKI_PASSWORD` for one server; Velto only uses them for that server and for the
+/// auth method they belong to, so they are never sent to another host.
+public enum EnvironmentCredentials {
+    /// Variable names to read, or nil when none may be used. `address` is the value of the kind's
+    /// `addressEnvironment`; it must name the source's scheme, host and port.
+    public static func names(for source: Source, address: String?) -> (secret: String?, user: String?)? {
+        let integration = source.kind.integration
+        guard integration.addressEnvironment != nil, let address, sameServer(source.url, address) else { return nil }
+        switch source.auth {
+        case .basic: return integration.credentialEnvironment
+        case .bearer, .apiKey: return integration.bearerEnvironment.map { ($0, nil) }
+        case .none, .command: return nil
+        }
+    }
+
+    /// Scheme, host and port, compared without case; a missing port is the scheme's default.
+    public static func sameServer(_ a: String, _ b: String) -> Bool {
+        func key(_ text: String) -> String? {
+            guard let url = URL(string: URLText.withScheme(text)), let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased(), !host.isEmpty else { return nil }
+            let port = url.port ?? (scheme == "https" ? 443 : scheme == "http" ? 80 : -1)
+            return "\(scheme)://\(host):\(port)"
+        }
+        guard let left = key(a), let right = key(b) else { return false }
+        return left == right
+    }
+}
+
 extension Source {
-    /// The URL without trailing slashes, when it is a usable http(s) URL.
+    /// The URL without trailing slashes, when it is a usable http(s) URL. Nil for a URL with a user or
+    /// password in it: that would be sent along and copied into every alert link built from the base.
+    /// Credentials go in the Authentication section, where they live in the Keychain.
     public var baseURL: String? {
         let base = URLText.trimmed(url)
-        guard let parsed = URL(string: base), parsed.scheme == "http" || parsed.scheme == "https", parsed.host != nil else { return nil }
+        guard let parsed = URL(string: base), parsed.scheme == "http" || parsed.scheme == "https", parsed.host != nil,
+              !hasUserInfo else { return nil }
         return base
+    }
+
+    /// `https://user:pass@host`: the editor warns, and the source stays incomplete.
+    public var hasUserInfo: Bool {
+        guard let parsed = URLComponents(string: URLText.trimmed(url)) else { return false }
+        return parsed.user != nil || parsed.password != nil
     }
 }
 

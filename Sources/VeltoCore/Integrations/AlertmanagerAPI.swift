@@ -24,7 +24,7 @@ struct AlertmanagerAPI: SilenceIntegration {
     var usesTenant: Bool { kind == .alertmanager }
 
     func alertmanagerBase(for source: Source) -> String {
-        URLText.trimmed(source.url) + (kind == .grafana ? "/api/alertmanager/grafana" : "")
+        (source.baseURL ?? "") + (kind == .grafana ? "/api/alertmanager/grafana" : "")
     }
 
     func endpoint(for source: Source) -> URL? {

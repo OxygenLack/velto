@@ -137,3 +137,24 @@ import Testing
         #expect(try Store.decoder.decode(Source.self, from: Data(#"{"url":"https://loki.example.com","kind":"loki"}"#.utf8)).kind == .loki, "loki round-trips in config")
     }
 }
+
+@Suite struct LimitTests {
+    @Test("#113: a flood of alerts is capped per source") func alertCap() {
+        let flood = (0..<5000).map { Alert(id: "\($0)", name: "A\($0)", severity: .warning, annotations: ["description": String(repeating: "x", count: 5_000)]) }
+        let merged = SnapshotMerge.merge(previous: SourceSnapshot(source: prod), result: .success(flood), now: now)
+        #expect(merged.source.alerts.count == SnapshotMerge.alertLimit && SnapshotMerge.alertLimit == 1000)
+        #expect((merged.source.alerts[0].annotations["description"]?.count ?? 0) <= SnapshotMerge.textLimit + 1, "annotations truncated")
+    }
+
+    @Test("#113: an oversized body is refused") func bodyCap() async throws {
+        func stream(_ count: Int) -> AsyncStream<UInt8> {
+            AsyncStream { continuation in
+                for _ in 0..<count { continuation.yield(0x41) }
+                continuation.finish()
+            }
+        }
+        #expect(try await Fetcher.collect(stream(100), limit: 100).count == 100)
+        await #expect(throws: FetchError.self) { try await Fetcher.collect(stream(101), limit: 100) }
+        #expect(Fetcher.responseLimit == 10 * 1024 * 1024)
+    }
+}

@@ -2,13 +2,8 @@ import Foundation
 
 /// How the CLI asks the running app to change something. The app stays the only writer of the config, and
 /// the only process that reads the Keychain or calls a source, so a snooze from the terminal and one from the
-/// menu go through the same code. Requests and replies are distributed notifications carrying JSON.
+/// menu go through the same code. Requests and replies travel as JSON over `ControlSocket`.
 public enum Control {
-    public static let requestNotification = Notification.Name("co.varell.velto.control.request")
-    public static let replyNotification = Notification.Name("co.varell.velto.control.reply")
-    /// The userInfo key holding the JSON payload.
-    public static let payloadKey = "json"
-
     /// App preferences kept in UserDefaults rather than the config, because they are about this Mac's UI.
     public enum Preference: String, Codable, CaseIterable, Sendable {
         case notifications, menuBarCount, globalShortcut, launchAtLogin
@@ -58,14 +53,23 @@ public enum Control {
         public init(id: UUID, message: String? = nil, error: String? = nil) { self.id = id; self.message = message; self.error = error }
     }
 
-    public static func encode<T: Encodable>(_ value: T) -> [String: String]? {
-        guard let data = try? Store.encoder.encode(value) else { return nil }
-        return [payloadKey: String(decoding: data, as: UTF8.self)]
-    }
+    public static func encode<T: Encodable>(_ value: T) -> Data? { try? JSONEncoder.control.encode(value) }
 
-    public static func decode<T: Decodable>(_ type: T.Type, from userInfo: [AnyHashable: Any]?) -> T? {
-        guard let text = userInfo?[payloadKey] as? String else { return nil }
-        return try? Store.decoder.decode(type, from: Data(text.utf8))
+    public static func decode<T: Decodable>(_ type: T.Type, from data: Data) -> T? { try? Store.decoder.decode(type, from: data) }
+
+    /// Why saving this source from the terminal needs a click in the app, or nil. Asked for a token
+    /// command that is new or changed (it will run on this Mac), and for a move to another server of a
+    /// source with a stored secret (which is then deleted, so it is never sent there).
+    public static func needsConfirmation(_ source: Source, old: Source?, hasSecret: Bool) -> String? {
+        let command = source.tokenCommand.trimmingCharacters(in: .whitespaces)
+        if source.auth == .command, !command.isEmpty, old?.auth != .command || old?.tokenCommand != source.tokenCommand {
+            return "\(source.displayName) will run this command on this Mac to get its token:\n\n\(command)"
+        }
+        if let old, hasSecret, Source.serverChanged(old, source) {
+            let host = URL(string: URLText.withScheme(source.url))?.host ?? source.url
+            return "\(old.displayName) will point at \(host). Its stored secret will be deleted, so it is never sent there."
+        }
+        return nil
     }
 }
 

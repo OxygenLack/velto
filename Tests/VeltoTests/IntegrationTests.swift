@@ -288,7 +288,10 @@ import Testing
         #expect(containers.first { $0.id == "oom" }?.labels == ["com.docker.compose.project": "shop", "path": "/a,b"], "label values with commas")
         #expect(containers.first { $0.id == "bare" }?.labels.isEmpty == true, "empty labels")
         #expect(Docker.exitCode("Exited (137) 4 minutes ago") == 137 && Docker.exitCode("Exited (0) 2 hours ago") == 0 && Docker.exitCode("Up 2 hours") == nil, "exit codes")
-        #expect(Docker.needsInspect(containers) == ["oom", "killed", "oneoff", "always"], "inspect unlabelled exits and 137s: \(Docker.needsInspect(containers))")
+        // Real IDs are hex; needsInspect drops anything else (#17).
+        func hex(_ word: String) -> String { word.utf8.map { String(format: "%02x", $0) }.joined().padding(toLength: 12, withPad: "0", startingAt: 0) }
+        let hexed = containers.map { var c = $0; c.id = hex(c.id); return c }
+        #expect(Docker.needsInspect(hexed) == ["oom", "killed", "oneoff", "always"].map(hex), "inspect unlabelled exits and 137s: \(Docker.needsInspect(hexed))")
         let inspected = Docker.parseInspect("oom true \nkilled false \noneoff false no\nalways false always\n")
         #expect(inspected["always"] == Docker.Inspection(oomKilled: false, restartPolicy: "always") && inspected["oom"]?.oomKilled == true && inspected["oom"]?.restartPolicy == "", "inspect lines")
         let alerts = Docker.alerts(containers, inspected: inspected)
@@ -421,5 +424,51 @@ extension IntegrationTests {
         let second = config.add(suggestion)
         #expect(first && !second, "same id")
         #expect(config.sources.count == 1)
+    }
+}
+
+@Suite struct SecurityIntegrationTests {
+    @Test("#17: only real container IDs reach docker inspect") func dockerIDs() {
+        let hex = String(repeating: "ab12", count: 16)
+        func exited(_ id: String) -> Docker.Container {
+            Docker.Container(id: id, name: id, image: "x", state: "exited", status: "Exited (1) 2 minutes ago", labels: [:])
+        }
+        #expect(Docker.needsInspect([exited("abc; touch /tmp/x"), exited(hex)]) == [hex])
+        #expect(Docker.needsInspect([exited("$(reboot)")]).isEmpty)
+        #expect(!Docker.isContainerID("ABCDEF123456") && Docker.isContainerID("abcdef123456"))
+    }
+
+    @Test("#93: a URL with credentials in it is not used") func userInfo() {
+        let source = Source(name: "Kuma", kind: .uptimeKuma, url: "https://u:p@h.io")
+        #expect(source.baseURL == nil && source.hasUserInfo)
+        #expect(!source.isComplete, "the source waits for a clean URL")
+        #expect(Source(kind: .prometheus, url: "https://h.io/").baseURL == "https://h.io")
+        var alert = Alert(id: "1", name: "Down", severity: .critical, labels: ["monitor_id": "7"])
+        if let base = source.baseURL { alert.url = base }
+        #expect(alert.url?.contains("p@") != true, "no password in alert links")
+        #expect(Source(kind: .grafana, url: "https://admin:pw@grafana.local").grafanaBase == nil)
+    }
+
+    @Test("#112: the gh suggestion asks for the github.com token") func ghHost() {
+        #expect(GitHubActions.tokenCommand.contains("--hostname github.com"))
+    }
+
+    @Test("#49: tool variables only for their own server and auth method") func environment() {
+        let mimir = Source(kind: .mimir, url: "https://mimir.example.com/prometheus", auth: .basic)
+        let names = EnvironmentCredentials.names(for: mimir, address: "https://mimir.example.com")
+        #expect(names?.secret == "MIMIR_API_KEY" && names?.user == "MIMIR_API_USER")
+
+        var bearer = mimir
+        bearer.auth = .bearer
+        let bearerNames = EnvironmentCredentials.names(for: bearer, address: "https://mimir.example.com")
+        #expect(bearerNames?.secret == "MIMIR_AUTH_TOKEN" && bearerNames?.user == nil, "a bearer source gets no basic password")
+
+        #expect(EnvironmentCredentials.names(for: mimir, address: "https://other.example.com") == nil, "another host")
+        #expect(EnvironmentCredentials.names(for: mimir, address: "http://mimir.example.com") == nil, "another scheme")
+        #expect(EnvironmentCredentials.names(for: mimir, address: nil) == nil, "no address set")
+        let loki = Source(kind: .loki, url: "https://loki.example.com", auth: .bearer)
+        #expect(EnvironmentCredentials.names(for: loki, address: "loki.example.com:443")?.secret == "LOKI_BEARER_TOKEN")
+        #expect(EnvironmentCredentials.names(for: Source(kind: .prometheus, url: "https://p", auth: .basic), address: "https://p") == nil,
+                "kinds without variables")
     }
 }

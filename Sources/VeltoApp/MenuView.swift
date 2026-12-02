@@ -611,7 +611,7 @@ private struct AlertRows: View {
     }
 
     private func row(_ alert: Alert) -> some View {
-        AlertRow(alert: alert, config: config, now: now, dimmed: dimmed, url: alert.url.flatMap(URL.init(string:)) ?? link, open: open,
+        AlertRow(alert: alert, config: config, now: now, dimmed: dimmed, url: alert.safeURL ?? link, open: open,
                  snooze: { scope, until in monitor.snooze(alert, in: sourceID, scope: scope, until: until) },
                  unsnooze: { monitor.unsnooze(alert, in: sourceID) },
                  // Prometheus and Mimir rulers don't know which Alertmanager routes their alerts: no guessing.

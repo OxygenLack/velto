@@ -68,3 +68,14 @@ import Testing
         #expect(objects[1]["since"] as? String == "2027-01-15T08:00:00Z", "firstSeen when the server sent no activeAt")
     }
 }
+
+@Suite struct CSVInjectionTests {
+    @Test("#60: cells a spreadsheet would run are defused") func formulas() {
+        #expect(Export.csvField("=SUM(A1)") == "'=SUM(A1)")
+        #expect(Export.csvField("-5% capacity") == "'-5% capacity")
+        #expect(Export.csvField("+1") == "'+1" && Export.csvField("@cmd") == "'@cmd")
+        #expect(Export.csvField("\tx") == "'\tx")
+        #expect(Export.csvField("=a,b") == "\"'=a,b\"", "prefixed, then quoted")
+        #expect(Export.csvField("plain") == "plain")
+    }
+}

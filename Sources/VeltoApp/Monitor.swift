@@ -372,11 +372,11 @@ final class Monitor: ObservableObject {
         return copy
     }
 
-    /// Adds sources from a backup. Returns how many were new.
-    func importSources(_ data: Data) throws -> Int {
+    /// Adds sources from a backup. Returns the new ones; those that `Backup.needsReview` are switched off.
+    func importSources(_ data: Data) throws -> [Source] {
         let added = try Backup.sources(from: data, existing: config.sources)
         if !added.isEmpty { update { $0.sources += added } }
-        return added.count
+        return added
     }
 
     /// Every settings change goes through here: save, re-align the snapshot, and check again shortly.
@@ -491,7 +491,11 @@ final class Monitor: ObservableObject {
     }
 
     /// Adds the source, or replaces the one with the same id. From the CLI; the editor edits in place.
+    /// A move to another scheme, host or port deletes the stored secret: it was meant for the old server.
     func save(source: Source) {
+        if let old = config.sources.first(where: { $0.id == source.id }), Source.serverChanged(old, source) {
+            Secrets.delete(source.id)
+        }
         update { config in
             if let index = config.sources.firstIndex(where: { $0.id == source.id }) { config.sources[index] = source }
             else { config.sources.append(source) }

@@ -820,7 +820,7 @@ private struct AlertListRow: View {
     @State private var hovered = false
 
     var body: some View {
-        let url = alert.url.flatMap(URL.init(string:)) ?? link
+        let url = alert.safeURL ?? link
         let snoozed = alert.isSnoozed(now: now)
         let tint = Glass.color(for: alert.severity)
         HStack(alignment: .top, spacing: 14) {

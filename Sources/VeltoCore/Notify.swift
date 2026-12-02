@@ -162,8 +162,14 @@ public enum Backup {
         try Store.encoder.encode(File(sources: sources))
     }
 
+    /// A source that would run a command on this Mac or trust any certificate: it is imported switched
+    /// off, so nothing runs until the user has looked at it in its editor.
+    public static func needsReview(_ source: Source) -> Bool {
+        (source.auth == .command && !source.tokenCommand.trimmingCharacters(in: .whitespaces).isEmpty) || source.skipTLSVerify
+    }
+
     /// Sources from a backup that aren't configured yet, matched by id and by kind plus URL. Accepts a
-    /// backup file or a whole config.json.
+    /// backup file or a whole config.json. Sources that `needsReview` come back disabled.
     public static func sources(from data: Data, existing: [Source]) throws -> [Source] {
         let decoded: [Source]
         if let file = try? Store.decoder.decode(File.self, from: data) { decoded = file.sources }
@@ -176,6 +182,10 @@ public enum Backup {
             ids.insert(source.id)
             if !source.url.isEmpty { endpoints.insert(endpoint) }
             return true
+        }.map { source in
+            var source = source
+            if needsReview(source) { source.enabled = false }
+            return source
         }
     }
 }

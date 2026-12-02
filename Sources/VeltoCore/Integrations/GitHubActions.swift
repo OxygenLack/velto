@@ -27,13 +27,17 @@ public struct GitHubActions: RepoHost {
                 text: "Fine-grained token with Actions: Read-only on the repos you watch, or use the gh CLI suggestion.")
     }
 
+    /// Pinned to github.com: without `--hostname`, gh prints the token of whichever host it uses by default,
+    /// which may be a GitHub Enterprise server, and Velto would send it to api.github.com.
+    public static let tokenCommand = "gh auth token --hostname github.com"
+
     /// Reads `gh auth status` rather than the token itself: Velto stores only the command `gh auth token`.
     public func suggestion() async -> Suggestion? {
         guard let output = try? await Shell.execute(["gh auth status --hostname github.com"], loginShell: true, timeout: 3),
               output.status == 0, !output.timedOut else { return nil }
         let login = Self.login(fromStatus: output.stdout + "\n" + output.stderr)
         return Suggestion(source: Source(name: "GitHub Actions", kind: .githubActions, url: "https://api.github.com", auth: .command,
-                                         tokenCommand: "gh auth token"),
+                                         tokenCommand: Self.tokenCommand),
                           detail: login.map { "signed in as \($0)" })
     }
 

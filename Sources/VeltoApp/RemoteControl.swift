@@ -13,25 +13,41 @@ final class RemoteControl {
     private let monitor: Monitor
     private let show: (Pane?) -> Void
     private let setPreference: (Control.Preference, Bool) throws -> Void
+    /// Asks the user in the app; true to go ahead. Changes from the terminal that run a command, store a
+    /// secret or import sources wait for it.
+    private let confirm: (_ title: String, _ detail: String, _ action: String) -> Bool
+    private var server: ControlServer?
 
-    init(monitor: Monitor, show: @escaping (Pane?) -> Void, setPreference: @escaping (Control.Preference, Bool) throws -> Void) {
+    init(monitor: Monitor, show: @escaping (Pane?) -> Void, setPreference: @escaping (Control.Preference, Bool) throws -> Void,
+         confirm: @escaping (_ title: String, _ detail: String, _ action: String) -> Bool) {
         self.monitor = monitor
         self.show = show
         self.setPreference = setPreference
+        self.confirm = confirm
     }
 
+    /// Listens on `control.sock`. Without it the CLI can't reach the app, but everything else works.
     func start() {
-        DistributedNotificationCenter.default().addObserver(forName: Control.requestNotification, object: nil, queue: .main) { [weak self] note in
-            guard let request = Control.decode(Control.Request.self, from: note.userInfo) else { return }
-            Task { @MainActor in
-                guard let self else { return }
-                let reply: Control.Reply
-                do { reply = Control.Reply(id: request.id, message: try await self.perform(request.command)) }
-                catch { reply = Control.Reply(id: request.id, error: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription) }
-                DistributedNotificationCenter.default().postNotificationName(Control.replyNotification, object: nil,
-                                                                             userInfo: Control.encode(reply), deliverImmediately: true)
-            }
+        let server = ControlServer { [weak self] request in
+            await self?.handle(request) ?? Control.Reply(id: request.id, error: "Velto is quitting")
         }
+        do {
+            try server.start()
+            self.server = server
+        } catch {
+            NSLog("Velto: %@", (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+        }
+    }
+
+    func stop() { server?.stop() }
+
+    private func handle(_ request: Control.Request) async -> Control.Reply {
+        do { return Control.Reply(id: request.id, message: try await perform(request.command)) }
+        catch { return Control.Reply(id: request.id, error: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription) }
+    }
+
+    private func require(_ title: String, _ detail: String, action: String) throws {
+        guard confirm(title, detail, action) else { throw ControlError("cancelled in Velto") }
     }
 
     private func source(_ id: UUID) throws -> Source {
@@ -69,7 +85,11 @@ final class RemoteControl {
             monitor.pauseNotifications(until: until)
             return until.map { "Notifications paused until \(Format.until($0))" } ?? "Notifications resumed"
         case .saveSource(let source):
-            let isNew = !monitor.config.sources.contains { $0.id == source.id }
+            let old = monitor.config.sources.first { $0.id == source.id }
+            let isNew = old == nil
+            if let reason = Control.needsConfirmation(source, old: old, hasSecret: Secrets.read(source.id) != nil) {
+                try require("Change \(source.displayName) from the terminal?", reason, action: isNew ? "Add" : "Save")
+            }
             monitor.save(source: source)
             return (isNew ? "Added " : "Saved ") + source.displayName
                 + (source.isComplete ? "" : " · " + source.kind.integration.incompleteHint.lowercased())
@@ -86,7 +106,12 @@ final class RemoteControl {
             return "Added \(copy.displayName)"
         case let .setSecret(sourceID, secret):
             let source = try source(sourceID)
-            if let secret, !secret.isEmpty { Secrets.write(secret, for: sourceID) } else { Secrets.delete(sourceID) }
+            let storing = !(secret?.isEmpty ?? true)
+            try require(storing ? "Store a secret for \(source.displayName)?" : "Delete the secret of \(source.displayName)?",
+                        "The request came from velto in a terminal."
+                            + (storing ? " Velto will send it to \(URL(string: URLText.withScheme(source.url))?.host ?? source.displayName)." : ""),
+                        action: storing ? "Store" : "Delete")
+            if let secret, storing { Secrets.write(secret, for: sourceID) } else { Secrets.delete(sourceID) }
             monitor.refresh()
             return (secret?.isEmpty ?? true ? "Removed the secret of " : "Saved the secret of ") + source.displayName
         case .testSource(let id):
@@ -99,8 +124,15 @@ final class RemoteControl {
                 throw ControlError("\(source.displayName) · " + ((error as? LocalizedError)?.errorDescription ?? error.localizedDescription))
             }
         case .importSources(let data):
+            let preview = try Backup.sources(from: data, existing: monitor.config.sources)
+            guard !preview.isEmpty else { return "Imported 0 sources · all were already configured" }
+            try require("Import \(Format.count(preview.count, "source")) from the terminal?",
+                        preview.map { "• " + $0.displayName + (Backup.needsReview($0) ? " (added switched off: token command or skipped TLS check)" : "") }
+                            .joined(separator: "\n"), action: "Import")
             let added = try monitor.importSources(data)
-            return "Imported \(Format.count(added, "source"))" + (added > 0 ? "" : " · all were already configured")
+            let off = added.filter(Backup.needsReview).count
+            return "Imported \(Format.count(added.count, "source"))"
+                + (off > 0 ? " · \(off) switched off until you review its token command or TLS setting in Velto" : "")
         case .settings(let config):
             monitor.applySettings(from: config)
             return "Settings saved"

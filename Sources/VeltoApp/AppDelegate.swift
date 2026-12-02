@@ -28,8 +28,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             case .globalShortcut: UserDefaults.standard.set(on, forKey: HotKey.enabledKey)
             case .launchAtLogin: try LoginItem.setEnabled(on)
             }
+        },
+        confirm: { title, detail, action in
+            NSApp.activate(ignoringOtherApps: true)
+            let alert = NSAlert()
+            alert.messageText = title
+            alert.informativeText = detail
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: action)
+            alert.addButton(withTitle: "Cancel")
+            return alert.runModal() == .alertFirstButtonReturn
         })
     static let menuBarCountKey = "menuBarCount"
+
+    func applicationWillTerminate(_ notification: Notification) { remote.stop() }
+
+    /// Links in the menu and the main window come from servers: only http(s) ones open.
+    static func openWeb(_ url: URL) {
+        guard Alert.web(url.absoluteString) != nil else { return }
+        NSWorkspace.shared.open(url)
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -50,7 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let actions = MenuActions(
             refresh: { [weak self] in self?.monitor.refresh() },
             settings: { [weak self] add in self?.menuWindow.close(); self?.showWindow(.settings, addSource: add) },
-            open: { [weak self] url in self?.menuWindow.close(); NSWorkspace.shared.open(url) },
+            open: { [weak self] url in self?.menuWindow.close(); AppDelegate.openWeb(url) },
             quit: { NSApp.terminate(nil) },
             window: { [weak self] pane in self?.menuWindow.close(); self?.showWindow(pane, addSource: false) },
             edit: { [weak self] id in
@@ -236,7 +254,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if mainWindow == nil {
             let actions = MainWindowActions(
                 showMenu: { [weak self] in self?.showMenu(on: .root) },
-                open: { NSWorkspace.shared.open($0) })
+                open: { AppDelegate.openWeb($0) })
             let hosting = NSHostingController(rootView: MainView(monitor: monitor, navigation: navigation, notifier: notifier,
                                                                 actions: actions, eventRouter: eventRouter))
             let window = NSWindow(contentViewController: hosting)

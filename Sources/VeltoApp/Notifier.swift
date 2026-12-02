@@ -187,7 +187,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         content.subtitle = [source.name, alert.target].compactMap { $0 }.joined(separator: " · ")
         content.threadIdentifier = source.id.uuidString
         var info: [String: String] = ["source": source.id.uuidString, "alert": alert.id, "name": alert.name]
-        if let link = alert.url.flatMap(URL.init(string:)).flatMap({ $0.scheme?.hasPrefix("http") == true ? $0 : nil }) ?? alert.runbookURL {
+        if let link = alert.safeURL ?? alert.runbookURL {
             info["link"] = link.absoluteString
             content.categoryIdentifier = Self.linkCategory
         } else {
@@ -233,7 +233,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             await MainActor.run { onSnoozeAll?(presets[0].until) }
             return
         case Self.openLink:
-            if let link = (info["link"] as? String).flatMap(URL.init(string:)) { await MainActor.run { _ = NSWorkspace.shared.open(link) } }
+            if let link = Alert.web(info["link"] as? String) { await MainActor.run { _ = NSWorkspace.shared.open(link) } }
             return
         default: break
         }

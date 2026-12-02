@@ -169,10 +169,15 @@ public struct Docker: Integration {
         return code
     }
 
+    /// A full or short container ID. Anything else is never passed on: the IDs go into a `zsh -lc` line.
+    public static func isContainerID(_ id: String) -> Bool {
+        id.range(of: "^[0-9a-f]{12,64}$", options: .regularExpression) != nil
+    }
+
     /// Exits only `docker inspect` can judge: no Compose label (restart policy unknown) or 137 (OOM or a stop?).
     public static func needsInspect(_ containers: [Container]) -> [String] {
         containers.filter { container in
-            guard let code = failedExit(container) else { return false }
+            guard isContainerID(container.id), let code = failedExit(container) else { return false }
             return container.labels[composeProject] == nil || code == 137
         }.map(\.id)
     }

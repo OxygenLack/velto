@@ -41,7 +41,7 @@ public enum Render {
     public static func alerts(_ snapshot: Snapshot?, source: String? = nil, filter: AlertFilter = AlertFilter(), grouped: Bool = false,
                               style: Style, now: Date = Date()) -> String {
         let status = Status(snapshot: snapshot, now: now)
-        guard let snapshot, !snapshot.sources.isEmpty else { return style.health(status, status.headline) + "\n" + style.muted(status.detail(now: now)) + "\n" }
+        guard let snapshot = snapshot.map(safe), !snapshot.sources.isEmpty else { return style.health(status, status.headline) + "\n" + style.muted(status.detail(now: now)) + "\n" }
         let groups = snapshot.sources.filter { source == nil || $0.name.caseInsensitiveCompare(source!) == .orderedSame }
         if groups.isEmpty { return "No source named \"\(source!)\". Sources: \(snapshot.sources.map(\.name).joined(separator: ", "))\n" }
 
@@ -103,7 +103,7 @@ public enum Render {
 
     /// `velto checks`: every check per source, healthy ones too, with ✓ ! × ? marks.
     public static func checks(_ snapshot: Snapshot?, source: String? = nil, style: Style, now: Date = Date()) -> String {
-        let sources = (snapshot?.sources ?? []).filter { !$0.checks.isEmpty && (source == nil || $0.name.caseInsensitiveCompare(source!) == .orderedSame) }
+        let sources = (snapshot.map(safe)?.sources ?? []).filter { !$0.checks.isEmpty && (source == nil || $0.name.caseInsensitiveCompare(source!) == .orderedSame) }
         guard !sources.isEmpty else {
             return style.muted(source.map { "No checks for a source named \"\($0)\"." } ?? "No checks yet. Add pinned queries, target health or probes to a source in Settings.") + "\n"
         }
@@ -138,7 +138,10 @@ public enum Render {
         var out = ""
         var day: Date?
         let nameWidth = min(36, events.map(\.name.count).max() ?? 0)
-        for event in events.sorted(by: { $0.at > $1.at }) {
+        for var event in events.sorted(by: { $0.at > $1.at }) {
+            event.name = Format.stripControls(event.name)
+            event.source = Format.stripControls(event.source)
+            event.target = event.target.map(Format.stripControls)
             let start = calendar.startOfDay(for: event.at)
             if start != day {
                 day = start
@@ -177,6 +180,7 @@ public enum Render {
     /// xbar / SwiftBar plugin output. Each alert row opens its link when it has one.
     public static func xbar(_ snapshot: Snapshot?, cli: String, now: Date = Date()) -> String {
         let status = Status(snapshot: snapshot, now: now)
+        let snapshot = snapshot.map(safe)
         let symbol: String = switch status.health {
         case .paused: "pause.circle"
         case .healthy: "checkmark.circle"
@@ -199,7 +203,8 @@ public enum Render {
                 let color = switch alert.severity { case .critical: "#E66A56"; case .warning: "#E8AD61"; default: "#78A6D8" }
                 let place = [alert.target, alert.activeAt.map { Format.duration(now.timeIntervalSince($0)) }].compactMap { $0 }.joined(separator: " · ")
                 var line = "● \(clean(alert.name))  \(clean(place)) | color=\(color) trim=false"
-                if let url = alert.url { line += " href=\(url)" }
+                // Only a checked http(s) URL: anything else could smuggle in `bash=` or a file link.
+                if let url = alert.safeURL { line += " href=\(url.absoluteString)" }
                 lines.append(line)
                 // Without the app's config there is no Grafana base, so only explicit dashboard links show here.
                 if let runbook = alert.runbookURL { lines.append("--Runbook | href=\(runbook.absoluteString)") }
@@ -218,8 +223,36 @@ public enum Render {
         return lines.joined(separator: "\n")
     }
 
-    /// `|` starts xbar's parameter section, so it must not appear in a title.
-    private static func clean(_ s: String) -> String { s.replacingOccurrences(of: "|", with: "¦") }
+    /// `|` starts xbar's parameter section and a line break starts a new item, so neither may appear in a title.
+    static func clean(_ s: String) -> String { Format.stripControls(s).replacingOccurrences(of: "|", with: "¦") }
+
+    /// The snapshot with control characters taken out of every server-provided string, so an alert
+    /// name can't send escape sequences to the terminal.
+    static func safe(_ snapshot: Snapshot) -> Snapshot {
+        func strip(_ s: String) -> String { Format.stripControls(s) }
+        func strip(_ alert: Alert) -> Alert {
+            var a = alert
+            a.name = strip(a.name)
+            a.target = a.target.map(strip)
+            a.summary = a.summary.map(strip)
+            a.severityLabel = a.severityLabel.map(strip)
+            a.labels = a.labels.mapValues(strip)
+            a.annotations = a.annotations.mapValues(strip)
+            return a
+        }
+        var copy = snapshot
+        for i in copy.sources.indices {
+            var s = copy.sources[i]
+            s.name = strip(s.name)
+            s.error = s.error.map(strip)
+            s.pausedReason = s.pausedReason.map(strip)
+            s.alerts = s.alerts.map(strip)
+            s.resolved = s.resolved.map { var r = $0; r.alert = strip(r.alert); return r }
+            s.checks = s.checks.map { var c = $0; c.name = strip(c.name); c.display = strip(c.display); c.message = c.message.map(strip); return c }
+            copy.sources[i] = s
+        }
+        return copy
+    }
 
     public static func json(_ snapshot: Snapshot?, now: Date = Date()) -> String {
         struct Payload: Encodable { let status: String; let firing: Int; let offline: Int; let snapshot: Snapshot? }

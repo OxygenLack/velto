@@ -85,4 +85,19 @@ extension ProbeTests {
         #expect(Probe.hostAndPort("https://h:8443", defaultPort: nil)?.port == 8443)
         #expect(Probe.hostAndPort("https://h", defaultPort: nil)?.port == 443)
     }
+
+    @Test("SSH banner after other lines (#89)") func sshBannerAfterLines() async {
+        #expect(Probe.sshVersion(banner: "Welcome\nSSH-2.0-OpenSSH_9\n") == "OpenSSH_9")
+        #expect(Probe.sshVersion(banner: "hello\n") == nil)
+        #expect(Probe.hasSSHLine("Welcome\r\nSSH-2.0-x\r\n") && !Probe.hasSSHLine("Welcome\r\nSSH-2.0-x") && !Probe.hasSSHLine("Welcome\r\n"))
+
+        let notice = bannerListener(String(repeating: "Authorized use only. ", count: 20) + "\r\nSSH-2.0-VeltoTest\r\n")
+        defer { close(notice.fd) }
+        let check = await ProbeRunner.run(Probe(type: .ssh, target: "127.0.0.1:\(notice.port)"), skipTLSVerify: false)
+        #expect(check.state == .ok && check.display.hasPrefix("VeltoTest · "), "notice line longer than one read: \(check.display)")
+        let other = bannerListener("HTTP/1.1 400 Bad Request\r\n\r\n")
+        defer { close(other.fd) }
+        let http = await ProbeRunner.run(Probe(type: .ssh, target: "127.0.0.1:\(other.port)"), skipTLSVerify: false)
+        #expect(http.state == .crit && http.message?.hasSuffix("is not an SSH server") == true, "\(http.display) \(http.message ?? "")")
+    }
 }

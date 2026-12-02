@@ -101,13 +101,18 @@ public struct Probe: Codable, Identifiable, Hashable, Sendable {
         received >= sent ? .ok : received > 0 ? .warn : .crit
     }
 
-    /// "OpenSSH_9.6p1" from `SSH-2.0-OpenSSH_9.6p1 Ubuntu-3`; nil when it isn't an SSH banner.
+    /// "OpenSSH_9.6p1" from `SSH-2.0-OpenSSH_9.6p1 Ubuntu-3`; nil when it isn't an SSH banner. A server
+    /// may send other lines before its version line (RFC 4253, 4.2), so the first `SSH-` line counts.
     public static func sshVersion(banner: String) -> String? {
-        let line = banner.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
-        guard line.hasPrefix("SSH-") else { return nil }
+        guard let line = banner.split(whereSeparator: \.isNewline).first(where: { $0.hasPrefix("SSH-") }) else { return nil }
         let parts = line.split(separator: "-", maxSplits: 2)
         guard parts.count == 3, let software = parts[2].split(separator: " ").first else { return nil }
         return String(software)
+    }
+
+    /// True once `text` holds a whole line that starts with `SSH-`, so the SSH probe can stop reading.
+    static func hasSSHLine(_ text: String) -> Bool {
+        text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).dropLast().contains { $0.hasPrefix("SSH-") }
     }
 
     func check(_ state: CheckState, _ display: String, value: Double? = nil, message: String? = nil) -> Check {
@@ -285,14 +290,16 @@ extension ProbeRunner {
         }
     }
 
-    /// Connects and reads the server's identification line, which every SSH server sends first.
-    static func ssh(_ probe: Probe, timeout: TimeInterval = 5) async -> Check {
+    /// Connects and reads until the server's identification line is in. Servers may send other lines
+    /// first, so it reads up to `bannerLimit` bytes within the timeout.
+    static func ssh(_ probe: Probe, timeout: TimeInterval = 5, bannerLimit: Int = 4096) async -> Check {
         guard let (host, port) = Probe.hostAndPort(probe.target, defaultPort: 22) else {
             return probe.check(.unknown, "invalid target", message: "Use host or host:port, e.g. host.example.com:22")
         }
         enum Outcome { case closed, silent(Int), banner(String, Int) }
         let start = Date()
         let connected = Flag()
+        let received = Received()
         let connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
         let outcome: Outcome = await withCheckedContinuation { continuation in
             let once = Once()
@@ -301,17 +308,22 @@ extension ProbeRunner {
                 case .ready:
                     let ms = Int(Date().timeIntervalSince(start) * 1000)
                     connected.set(ms)
-                    connection.receive(minimumIncompleteLength: 1, maximumLength: 256) { data, _, _, _ in
-                        let text = data.map { String(decoding: $0, as: UTF8.self) } ?? ""
-                        if once.claim() { continuation.resume(returning: text.isEmpty ? .silent(ms) : .banner(text, ms)) }
+                    func read() {
+                        connection.receive(minimumIncompleteLength: 1, maximumLength: 1024) { data, _, isComplete, error in
+                            let text = received.append(data ?? Data())
+                            guard isComplete || error != nil || Probe.hasSSHLine(text) || text.utf8.count >= bannerLimit else { return read() }
+                            if once.claim() { continuation.resume(returning: text.isEmpty ? .silent(ms) : .banner(text, ms)) }
+                        }
                     }
+                    read()
                 case .failed, .waiting, .cancelled: if once.claim() { continuation.resume(returning: .closed) }
                 default: break
                 }
             }
             connection.start(queue: .global(qos: .utility))
             DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
-                if once.claim() { continuation.resume(returning: connected.value.map { .silent($0) } ?? .closed) }
+                let text = received.text
+                if once.claim() { continuation.resume(returning: connected.value.map { text.isEmpty ? .silent($0) : .banner(text, $0) } ?? .closed) }
             }
         }
         connection.cancel()
@@ -413,6 +425,18 @@ private final class Flag: @unchecked Sendable {
     private var stored: Int?
     var value: Int? { lock.lock(); defer { lock.unlock() }; return stored }
     func set(_ value: Int) { lock.lock(); stored = value; lock.unlock() }
+}
+
+/// The bytes an SSH server has sent so far, appended from receive callbacks and read on timeout.
+private final class Received: @unchecked Sendable {
+    private let lock = NSLock()
+    private var data = Data()
+    var text: String { lock.lock(); defer { lock.unlock() }; return String(decoding: data, as: UTF8.self) }
+    func append(_ more: Data) -> String {
+        lock.lock(); defer { lock.unlock() }
+        data.append(more)
+        return String(decoding: data, as: UTF8.self)
+    }
 }
 
 /// Keeps the server's trust from the TLS handshake, then cancels: only the certificate is needed.

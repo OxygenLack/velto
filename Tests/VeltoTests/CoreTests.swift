@@ -277,6 +277,16 @@ extension CoreTests {
         #expect(empty.switchingKind(from: .prometheus).url == "https://api.pagerduty.com", "empty URL gets the new default")
     }
 
+    @Test("#68: --remove-repo matches the repo path, with or without a branch") func removeRepo() {
+        let repos = ["owner/repo", "owner/other@release", "Owner/Third@main", "owner/third@dev"]
+        func removing(_ argument: String) -> [String] { repos.filter { !CIRepo.matches($0, removing: argument) } }
+        #expect(removing("owner/other") == ["owner/repo", "Owner/Third@main", "owner/third@dev"], "a branch entry goes with its repo")
+        #expect(removing("owner/third@dev") == ["owner/repo", "owner/other@release", "Owner/Third@main"], "a branch narrows to that entry")
+        #expect(removing("OWNER/THIRD") == ["owner/repo", "owner/other@release"], "case doesn't matter, every branch goes")
+        #expect(removing("owner/typo") == repos, "a typo removes nothing")
+        #expect(removing("owner/other@main") == repos, "another branch removes nothing")
+    }
+
     @Test("#22: one source state for every surface") func sourceState() {
         let unchecked = SourceSnapshot(source: prod)
         #expect(SourceState(source: prod, snapshot: unchecked, now: now) == .unchecked, "never checked")

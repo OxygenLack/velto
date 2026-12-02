@@ -444,7 +444,11 @@ func applySourceOptions(_ source: inout Source) {
     if let context = option("--context") { source.dockerContext = context }
     if let command = option("--command") { source.command = command }
     for repo in options("--repo") where !source.repos.contains(repo) { source.repos.append(repo) }
-    for repo in options("--remove-repo") { source.repos.removeAll { $0.caseInsensitiveCompare(repo) == .orderedSame } }
+    for repo in options("--remove-repo") {
+        let before = source.repos.count
+        source.repos.removeAll { CIRepo.matches($0, removing: repo) }
+        if source.repos.count == before { fail("no repo \"\(repo)\"") }
+    }
     if let value = option("--watch-targets") { source.watchTargets = onOff(value, "--watch-targets") }
     for spec in options("--probe") {
         guard let colon = spec.firstIndex(of: ":"), let type = Probe.Kind(rawValue: spec[..<colon].lowercased()) else {
@@ -676,7 +680,7 @@ Options:
   --generator-base-url URL               resolves relative alert links (Alertmanager and Grafana)
   --context NAME                         Docker context
   --command CMD                          what a command source runs: prints a number or JSON items
-  --repo OWNER/REPO[@BRANCH]  --remove-repo OWNER/REPO       CI sources
+  --repo OWNER/REPO[@BRANCH]  --remove-repo OWNER/REPO[@BRANCH]  CI sources
   --probe TYPE:TARGET  --remove-probe TARGET                  http, tcp, tls, dns, ping or ssh
   --query PROMQL [--query-name NAME] [--unit percent|bytes|seconds|days] [--below] [--warn N] [--crit N]
   --remove-query NAME  --watch-targets on|off                 Prometheus and Mimir

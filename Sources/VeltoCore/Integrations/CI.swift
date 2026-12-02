@@ -17,6 +17,17 @@ public enum CIRepo {
         return (path, branch)
     }
 
+    /// `--remove-repo`: whether the stored `entry` is the repo `argument` names. Paths compare without case;
+    /// an argument without a branch matches every branch of that repo, one with a branch only that branch.
+    public static func matches(_ entry: String, removing argument: String) -> Bool {
+        guard let wanted = parse(argument), let stored = parse(entry) else {
+            return entry.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare(argument.trimmingCharacters(in: .whitespaces)) == .orderedSame
+        }
+        guard stored.path.caseInsensitiveCompare(wanted.path) == .orderedSame else { return false }
+        guard let branch = wanted.branch else { return true }
+        return stored.branch?.caseInsensitiveCompare(branch) == .orderedSame
+    }
+
     /// Whatever was pasted, as `path` or `path@branch`: repo URLs, `.git` clone URLs, SSH remotes, and
     /// links to a workflow or pipeline page. Nil when no repository path is in it.
     public static func normalize(_ pasted: String) -> String? {

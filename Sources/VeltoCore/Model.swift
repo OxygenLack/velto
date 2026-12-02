@@ -738,6 +738,14 @@ public struct Snapshot: Codable, Equatable, Sendable {
 
     public var alerts: [Alert] { sources.flatMap(\.alerts) }
     public func firing(now: Date = Date()) -> [Alert] { sources.flatMap { $0.firing(now: now) } }
+
+    /// Unsnoozed alerts and breached checks by tone, for the window's Critical and Warnings tiles. An
+    /// alert without a severity reads critical.
+    public func severityCounts(now: Date = Date()) -> (critical: Int, warning: Int) {
+        let severities = firing(now: now).map(\.severity) + sources.flatMap(\.breaches).map(\.state.severity)
+        let critical = severities.filter { $0.tone == .critical }.count
+        return (critical, severities.count - critical)
+    }
 }
 
 // MARK: Lenient decoding

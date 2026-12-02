@@ -20,6 +20,14 @@ public struct AlertFilter: Codable, Equatable, Sendable {
 
     public var isActive: Bool { minimum != .none || environment != nil || !text.isEmpty }
 
+    /// For breached checks listed next to alerts: severity and text by the same rules. Checks carry no
+    /// environment, so an environment filter hides them.
+    public func matches(_ check: Check) -> Bool {
+        guard check.state.severity <= minimum, environment == nil else { return false }
+        let query = text.trimmingCharacters(in: .whitespaces)
+        return query.isEmpty || [check.name, check.display, check.message].contains { $0?.localizedCaseInsensitiveContains(query) == true }
+    }
+
     public func matches(_ alert: Alert) -> Bool {
         guard alert.severity <= minimum else { return false }
         if let environment, alert.environment?.caseInsensitiveCompare(environment) != .orderedSame { return false }

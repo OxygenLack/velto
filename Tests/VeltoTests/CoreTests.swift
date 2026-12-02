@@ -307,4 +307,16 @@ extension CoreTests {
         let alerts = Render.alerts(snapshot([unchecked]), style: .init(color: false), now: now)
         #expect(alerts.contains("production  not checked yet") && !alerts.contains("0 firing"), "alerts per-source line")
     }
+
+    @Test("#85: breached checks count in the window") func windowBreaches() {
+        let probe = Check(id: "p", name: "db:5432", display: "refused", state: .crit)
+        let onlyBreach = snapshot([ok(prod).with(checks: [probe])])
+        let status = Status(snapshot: onlyBreach, now: now)
+        #expect(status.firing == 1 && status.worst == .critical, "one crit breach, no alerts")
+        #expect(onlyBreach.severityCounts(now: now) == (1, 0), "Critical tile counts the breach")
+        let warn = Check(id: "w", name: "Disk free", display: "8 %", state: .warn)
+        #expect(snapshot([ok(prod, [critical]).with(checks: [warn])]).severityCounts(now: now) == (1, 1), "alerts and breaches")
+        #expect(AlertFilter().matches(probe) && AlertFilter(minimum: .critical).matches(probe) && !AlertFilter(minimum: .critical).matches(warn))
+        #expect(AlertFilter(text: "5432").matches(probe) && !AlertFilter(text: "web").matches(probe) && !AlertFilter(environment: "prod").matches(probe))
+    }
 }

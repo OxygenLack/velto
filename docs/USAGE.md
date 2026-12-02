@@ -48,7 +48,7 @@ Velto reads at most 10 MB per answer and keeps the first 1,000 alerts per source
 
 In a Prometheus or Grafana Mimir source, open **Pinned queries** and choose **Add Query** to run an instant PromQL query on every refresh. Set warning and critical thresholds. A breach counts as firing, and a missing result appears as **no data**.
 
-Choose **Probes** as the source type to check services directly. Use **Add Probe** to configure each check. A failing probe counts as firing.
+Choose **Probes** as the source type to check services directly. Use **Add Probe** to configure each check. A failing probe counts as firing. Breached checks are listed with the firing alerts on the window's Alerts page and counted in the Overview's Critical and Warnings tiles.
 
 | Probe | Target | Healthy | Firing |
 |---|---|---|---|

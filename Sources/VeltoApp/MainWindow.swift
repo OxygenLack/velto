@@ -176,7 +176,7 @@ private struct Sidebar: View {
     }
 
     private func badgeColor(_ pane: Pane) -> Color {
-        pane == .sources ? Glass.warning : Glass.color(for: monitor.snapshot.firing().map(\.severity).min() ?? .none)
+        pane == .sources ? Glass.warning : Glass.color(for: Status(snapshot: monitor.snapshot).worst)
     }
 
     /// The live state in one line, so the sidebar answers "is everything OK?" on every page.
@@ -370,14 +370,14 @@ private struct OverviewPage: View {
     }
 
     private func stats(_ status: Status, now: Date) -> some View {
-        let alerts = monitor.snapshot.firing(now: now)
+        let counts = monitor.snapshot.severityCounts(now: now)
         let sources = monitor.snapshot.sources
         let healthy = sources.filter { $0.lastSuccess != nil && !$0.isOffline }.count
         return HStack(spacing: 14) {
             StatTile(icon: "exclamationmark.triangle.fill", tint: Glass.critical, label: "Critical",
-                     value: "\(alerts.filter { $0.severity == .critical || $0.severity == .none }.count)")
+                     value: "\(counts.critical)")
             StatTile(icon: "exclamationmark.circle.fill", tint: Glass.warning, label: "Warnings",
-                     value: "\(alerts.filter { $0.severity == .warning || $0.severity == .info }.count)")
+                     value: "\(counts.warning)")
             StatTile(icon: "checkmark.circle.fill", tint: Glass.healthy, label: "Sources OK", value: "\(healthy)/\(sources.count)")
             StatTile(icon: "clock.fill", tint: Theme.iris, label: "Last checked",
                      value: status.checkedAt.map { Format.ago($0, now: now) } ?? "Never")
@@ -553,7 +553,9 @@ private struct AlertsPage: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
             let status = Status(snapshot: monitor.snapshot, now: context.date)
-            let groups = monitor.snapshot.sources.map { source in (source, source.alerts.filter(filter.matches)) }.filter { !$0.1.isEmpty }
+            let groups = monitor.snapshot.sources.map { source in (source, source.alerts.filter(filter.matches), source.breaches.filter(filter.matches)) }
+                .filter { !$0.1.isEmpty || !$0.2.isEmpty }
+            let nothing = monitor.snapshot.alerts.isEmpty && monitor.snapshot.sources.allSatisfy(\.breaches.isEmpty)
             let shownHistory = history.filter(matchesSearch)
             Page(title: "Alerts", subtitle: status.firing == 0 ? "Nothing firing" : "\(status.firing) firing across \(Format.count(status.sources, "source"))") {
                 header
@@ -589,13 +591,13 @@ private struct AlertsPage: View {
                     } else {
                         filters
                         if groups.isEmpty {
-                            GlassEmpty(icon: monitor.snapshot.alerts.isEmpty ? "checkmark.seal" : "magnifyingglass",
-                                       title: monitor.snapshot.alerts.isEmpty ? "No firing alerts" : "No matches",
-                                       text: monitor.snapshot.alerts.isEmpty ? status.detail(now: context.date) : "Try a different search or severity.")
+                            GlassEmpty(icon: nothing ? "checkmark.seal" : "magnifyingglass",
+                                       title: nothing ? "No firing alerts" : "No matches",
+                                       text: nothing ? status.detail(now: context.date) : "Try a different search or severity.")
                                 .padding(.top, 60)
                         } else {
-                            ForEach(groups, id: \.0.id) { source, alerts in
-                                group(source, alerts, now: context.date)
+                            ForEach(groups, id: \.0.id) { source, alerts, breaches in
+                                group(source, alerts, breaches, now: context.date)
                             }
                         }
                     }
@@ -671,11 +673,11 @@ private struct AlertsPage: View {
         }
     }
 
-    private func group(_ source: SourceSnapshot, _ alerts: [Alert], now: Date) -> some View {
+    private func group(_ source: SourceSnapshot, _ alerts: [Alert], _ breaches: [Check], now: Date) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Text(source.name).font(.system(size: 14, weight: .semibold))
-                Text("\(alerts.count)").font(.system(size: 12, weight: .medium)).foregroundStyle(Glass.muted).monospacedDigit()
+                Text("\(alerts.count + breaches.count)").font(.system(size: 12, weight: .medium)).foregroundStyle(Glass.muted).monospacedDigit()
                 if source.isOffline { Chip(text: "Unreachable · cached", color: Glass.warning) }
                 if let reason = source.pausedReason { Chip(text: "Paused · \(reason) · cached", color: Glass.muted) }
             }
@@ -697,6 +699,10 @@ private struct AlertsPage: View {
                             ForEach(group.alerts) { row($0, in: source, now: now).padding(.leading, 28) }
                         }
                     }
+                }
+                ForEach(Array(breaches.enumerated()), id: \.element.id) { index, check in
+                    if index > 0 || !rows.isEmpty { Rectangle().fill(.white.opacity(0.07)).frame(height: 1).padding(.leading, 54) }
+                    CheckListRow(check: check, dimmed: source.isOffline)
                 }
             }
             .glassCard(padding: nil)
@@ -805,6 +811,36 @@ private struct GroupListRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
+    }
+}
+
+/// A breached check on the Alerts page: it counts as firing like an alert, but can't be snoozed.
+private struct CheckListRow: View {
+    let check: Check
+    let dimmed: Bool
+
+    var body: some View {
+        let tint = Glass.color(for: check.state.severity)
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: check.state == .warn ? "exclamationmark.circle.fill" : "exclamationmark.triangle.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 26, height: 26)
+                .background(Circle().fill(tint.opacity(0.15)))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(check.name).font(.system(size: 13.5, weight: .semibold))
+                if let message = check.message { Text(message).font(.system(size: 12.5)).foregroundStyle(Glass.muted).lineLimit(2) }
+            }
+            Spacer(minLength: 12)
+            HStack(spacing: 6) {
+                Text(check.display).font(.system(size: 12.5)).monospacedDigit()
+                Chip(text: "Check", color: tint)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .opacity(dimmed ? 0.6 : 1)
+        .help(check.message ?? check.name)
     }
 }
 

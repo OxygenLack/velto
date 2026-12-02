@@ -184,6 +184,31 @@ import Testing
         #expect(try !ClaudeSettings.repairMoved(veltoPath: Self.velto, settingsURL: settings, recordURL: record, backupURL: backup), "already right: no write")
     }
 
+    @Test("A translocated copy never writes its temporary path (#100)") func translocated() throws {
+        let temporary = "/private/var/folders/x/T/AppTranslocation/U/d/Velto.app"
+        #expect(ClaudeSettings.isTranslocated(temporary))
+        #expect(!ClaudeSettings.isTranslocated("/Applications/Velto.app"))
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("velto-translocated-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let settings = dir.appendingPathComponent("settings.json")
+        let record = dir.appendingPathComponent("record.json")
+        let backup = dir.appendingPathComponent("backup.json")
+        let original = #"{"statusLine": {"type": "command", "command": "/Users/me/.cargo/bin/burn statusline"}}"#
+        try original.write(to: settings, atomically: true, encoding: .utf8)
+        let helper = temporary + "/Contents/Helpers/velto"
+        #expect(throws: ClaudeSettings.Failure.translocated) {
+            try ClaudeSettings.connect(veltoPath: helper, settingsURL: settings, recordURL: record, backupURL: backup)
+        }
+        #expect(try String(contentsOf: settings, encoding: .utf8) == original)
+
+        // Connected from /Applications, then a translocated copy starts: it must not "repair" the line.
+        let gone = dir.appendingPathComponent("Old.app/Contents/Helpers/velto").path
+        try ClaudeSettings.connect(veltoPath: gone, settingsURL: settings, recordURL: record, backupURL: backup)
+        #expect(try !ClaudeSettings.repairMoved(veltoPath: helper, settingsURL: settings, recordURL: record, backupURL: backup))
+    }
+
     @Test("velto statusline run") func run() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("velto-run-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }

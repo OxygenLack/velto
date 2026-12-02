@@ -665,11 +665,14 @@ private struct ClaudeStatusLineSection: View {
     @State private var error: String?
     @State private var lastUpdate: Date?
 
-    /// The CLI inside this app. A `swift run` build has none, so it can't connect.
+    /// The CLI inside this app. A `swift run` build has none, and a translocated copy's path is temporary,
+    /// so neither can connect.
     private var veltoPath: String? {
         let url = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/velto")
-        return FileManager.default.isExecutableFile(atPath: url.path) ? url.path : nil
+        return FileManager.default.isExecutableFile(atPath: url.path) && !translocated ? url.path : nil
     }
+
+    private var translocated: Bool { ClaudeSettings.isTranslocated(Bundle.main.bundleURL.path) }
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
@@ -701,7 +704,9 @@ private struct ClaudeStatusLineSection: View {
         case .changedByHand: return "The status line no longer runs Velto · connect again to wrap the current command"
         case .notConnected(let command):
             let current = command.map { "\nCurrent command: \($0)" } ?? ""
-            return (veltoPath == nil ? "Install Velto.app to connect (no bundled CLI)" : "Claude Code sends plan usage to its status line") + current
+            let hint = translocated ? "Move Velto to Applications first"
+                : veltoPath == nil ? "Install Velto.app to connect (no bundled CLI)" : "Claude Code sends plan usage to its status line"
+            return hint + current
         case nil: return ""
         }
     }
@@ -956,10 +961,10 @@ struct SettingsForm: View {
                 format = "[$output]($style) "
                 style = "bold #E66A56"
                 """)
-                Snippet(icon: "menubar.rectangle", title: "xbar or SwiftBar plugin (velto.1m.sh)", code: """
-                #!/bin/bash
-                exec \(cliPath) status --format xbar
-                """)
+                Snippet(icon: "menubar.rectangle", title: "xbar or SwiftBar plugin (velto.1m.sh)", code: cliPath.map { """
+                    #!/bin/bash
+                    exec \($0) status --format xbar
+                    """ } ?? "# Move Velto to Applications first: this copy runs from a temporary folder.")
             }
 
             GlassSection(title: "Backup", footer: backupNote ?? "Sources and their settings as JSON. Tokens and passwords stay in your Keychain and aren't exported.") {
@@ -1062,10 +1067,12 @@ struct SettingsForm: View {
             .fixedSize()
     }
 
-    /// The Homebrew cask links `velto` onto PATH; without it, point at the copy inside the app.
-    private var cliPath: String {
+    /// The Homebrew cask links `velto` onto PATH; without it, point at the copy inside the app. Nil for a
+    /// translocated copy, whose path is gone once it quits.
+    private var cliPath: String? {
         for path in ["/opt/homebrew/bin/velto", "/usr/local/bin/velto"] where FileManager.default.fileExists(atPath: path) { return path }
-        return Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/velto").path
+        let bundle = Bundle.main.bundleURL.path
+        return ClaudeSettings.isTranslocated(bundle) ? nil : bundle + "/Contents/Helpers/velto"
     }
 }
 

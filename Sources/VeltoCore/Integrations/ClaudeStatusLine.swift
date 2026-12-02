@@ -103,14 +103,20 @@ public enum ClaudeSettings {
     public enum Failure: LocalizedError, Equatable {
         case invalidJSON
         case changedByHand
+        case translocated
 
         public var errorDescription: String? {
             switch self {
             case .invalidJSON: "settings.json isn't valid JSON · Velto won't change it"
             case .changedByHand: "The status line was changed since Velto set it · edit settings.json by hand"
+            case .translocated: "Move Velto to Applications first"
             }
         }
     }
+
+    /// A quarantined app opened where its ZIP was extracted runs from a random read-only mount that is gone
+    /// once it quits (App Translocation). A path inside it must not be written into settings or a plugin.
+    public static func isTranslocated(_ path: String) -> Bool { path.contains("/AppTranslocation/") }
 
     /// What Velto wrote, and what `statusLine` was before (nil when there was none).
     public struct Record {
@@ -199,7 +205,7 @@ public enum ClaudeSettings {
     @discardableResult
     public static func repairMoved(veltoPath: String, settingsURL: URL = settingsURL, recordURL: URL = Store.claudeStatusLineURL,
                                    backupURL: URL = Store.claudeSettingsBackupURL) throws -> Bool {
-        guard let velto = parseVelto(command(try load(settingsURL)["statusLine"])), velto.path != veltoPath,
+        guard !isTranslocated(veltoPath), let velto = parseVelto(command(try load(settingsURL)["statusLine"])), velto.path != veltoPath,
               !FileManager.default.isExecutableFile(atPath: velto.path) else { return false }
         try connect(veltoPath: veltoPath, settingsURL: settingsURL, recordURL: recordURL, backupURL: backupURL)
         return true
@@ -224,6 +230,7 @@ public enum ClaudeSettings {
 
     public static func connect(veltoPath: String, settingsURL: URL = settingsURL, recordURL: URL = Store.claudeStatusLineURL,
                                backupURL: URL = Store.claudeSettingsBackupURL) throws {
+        guard !isTranslocated(veltoPath) else { throw Failure.translocated }
         let settings = try load(settingsURL)
         // The whole file, once: a way back if anything else in it ever looks wrong.
         if !FileManager.default.fileExists(atPath: backupURL.path), let data = try? Data(contentsOf: settingsURL) {

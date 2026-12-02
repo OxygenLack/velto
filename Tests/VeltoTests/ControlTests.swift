@@ -29,6 +29,16 @@ import Testing
         #expect(Parse.bool("ON") == true && Parse.bool("no") == false && Parse.bool("maybe") == nil)
     }
 
+    @Test("Command-line arguments take --name=value and reject leftovers") func arguments() {
+        #expect(Parse.arguments(["--format=json"]) == ["--format", "json"])
+        #expect(Parse.arguments(["alerts", "--severity=critical", "--format", "csv"]) == ["alerts", "--severity", "critical", "--format", "csv"])
+        #expect(Parse.arguments(["--match=env=\"prod\""]) == ["--match", "env=\"prod\""], "only the first = splits")
+        #expect(Parse.arguments(["--comment="]) == ["--comment", ""], "an empty value stays a value")
+        #expect(Parse.arguments(["name=value", "-x=1", "--=x", "--json"]) == ["name=value", "-x=1", "--=x", "--json"], "everything else is untouched")
+        #expect(Parse.unexpected([]) == nil)
+        #expect(Parse.unexpected(Parse.arguments(["--sevrity=critical"])) == "unexpected argument \"--sevrity\"", "a misspelled option is rejected")
+    }
+
     @Test("Matchers from the command line") func matchers() {
         func text(_ input: String) -> String? { LabelMatcher(parsing: input)?.text }
         #expect(text(#"instance="db-02""#) == #"instance="db-02""#)

@@ -277,7 +277,7 @@ velto statusline --then 'CMD'     # Claude Code status line: save plan limits, t
 velto doctor                      # paths, sources and their last errors
 ```
 
-`--json` and `--no-color` work where they make sense; `NO_COLOR` is honored.
+`--json` and `--no-color` work where they make sense (`velto status --json` is `--format json`); `NO_COLOR` is honored. Options also take the `--name=value` spelling. An option a command doesn't know, or an unknown `--source`, is an error (exit 1) instead of being ignored.
 
 ### Changing things from the terminal
 

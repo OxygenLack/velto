@@ -108,6 +108,20 @@ public enum Parse {
         return QuietHours(start: start, end: end)
     }
 
+    /// Command-line arguments with `--name=value` split into `--name` `value`, so every option also takes
+    /// the `=` spelling. Anything else is left as it is.
+    public static func arguments(_ args: [String]) -> [String] {
+        args.flatMap { arg -> [String] in
+            guard arg.hasPrefix("--"), let equals = arg.firstIndex(of: "="), equals > arg.index(arg.startIndex, offsetBy: 2) else { return [arg] }
+            return [String(arg[..<equals]), String(arg[arg.index(after: equals)...])]
+        }
+    }
+
+    /// The error for arguments a command did not consume, such as a typo like `--sevrity`; nil when none are left.
+    public static func unexpected(_ args: [String]) -> String? {
+        args.first.map { "unexpected argument \"\($0)\"" }
+    }
+
     /// `on`, `off`, `true`, `false`, `yes`, `no`, `1`, `0`.
     public static func bool(_ text: String) -> Bool? {
         switch text.lowercased() {

@@ -16,7 +16,7 @@ let usage = """
 velto \(version) · Prometheus, Grafana Mimir and Alertmanager alerts at a glance
 
 Read:
-  velto status [--format default|plain|json|starship|waybar|xbar]
+  velto status [--format default|plain|json|starship|waybar|xbar] [--json]
   velto alerts [--source NAME] [--severity critical|warning|info] [--env NAME] [--group] [--format csv|json]
   velto checks [--source NAME] [--json]
   velto history [--since 24h|7d] [--source NAME] [--format csv|json]
@@ -60,7 +60,7 @@ Options:
   --no-color         plain text (also honors NO_COLOR)
 """
 
-var args = Array(CommandLine.arguments.dropFirst())
+var args = Parse.arguments(Array(CommandLine.arguments.dropFirst()))
 func flag(_ name: String) -> Bool {
     guard let i = args.firstIndex(of: name) else { return false }
     args.remove(at: i)
@@ -109,7 +109,9 @@ let snapshot = Store.loadSnapshot()
 
 switch command {
 case "status":
-    let format = option("--format") ?? "default"
+    let json = flag("--json")
+    let format = option("--format") ?? (json ? "json" : "default")
+    done()
     switch format {
     case "default":
         let status = Status(snapshot: snapshot)
@@ -130,7 +132,9 @@ case "alerts":
     } ?? .none
     let filter = AlertFilter(minimum: minimum, environment: option("--env"))
     let grouped = flag("--group")
-    switch exportFormat() {
+    let format = exportFormat()
+    done()
+    switch format {
     // The whole snapshot, as before: scripts already parse it.
     case .json?: print(Render.json(snapshot))
     case .csv?:
@@ -138,12 +142,18 @@ case "alerts":
             fail("no source named \"\(source)\"")
         }
         print(Export.alerts(snapshot, source: source, filter: filter, format: .csv), terminator: "")
-    case nil: print(Render.alerts(snapshot, source: source, filter: filter, grouped: grouped, style: style), terminator: "")
+    case nil:
+        if let source, let sources = snapshot?.sources, !sources.isEmpty, !sources.contains(where: { $0.name.caseInsensitiveCompare(source) == .orderedSame }) {
+            fail("no source named \"\(source)\" · sources: \(sources.map(\.name).joined(separator: ", "))")
+        }
+        print(Render.alerts(snapshot, source: source, filter: filter, grouped: grouped, style: style), terminator: "")
     }
 
 case "checks":
     let source = option("--source")
-    if flag("--json") {
+    let json = flag("--json")
+    done()
+    if json {
         struct Entry: Encodable { let source: String; let paused: Bool; let offline: Bool; let checks: [Check] }
         let entries = (snapshot?.sources ?? []).filter { source == nil || $0.name.caseInsensitiveCompare(source!) == .orderedSame }
             .map { Entry(source: $0.name, paused: $0.isPaused, offline: $0.isOffline, checks: $0.checks) }
@@ -158,15 +168,18 @@ case "history":
         fail("--since takes a duration like 30m, 24h or 7d")
     }
     let source = option("--source")
+    let format = exportFormat()
+    done()
     let events = History.load(since: Date().addingTimeInterval(-amount * seconds))
         .filter { source == nil || $0.source.caseInsensitiveCompare(source!) == .orderedSame }
-    if let format = exportFormat() {
+    if let format {
         print(Export.history(events, format: format), terminator: format == .csv ? "" : "\n")
     } else {
         print(Render.history(events, style: style), terminator: "")
     }
 
 case "refresh":
+    done()
     guard appIsRunning() else { fail("the Velto app isn't running. Start it with: velto open") }
     let before = snapshot?.checkedAt
     DistributedNotificationCenter.default().postNotificationName(Store.refreshNotification, object: nil, deliverImmediately: true)
@@ -181,6 +194,7 @@ case "refresh":
     print(Render.alerts(fresh, style: style), terminator: "")
 
 case "doctor":
+    done()
     doctor()
 
 case "snooze": snoozeCommand()
@@ -197,7 +211,9 @@ case "backup": backupCommand()
 case "claude": claudeCommand()
 
 case "open":
-    if let page = positional() {
+    let page = positional()
+    done()
+    if let page {
         let pages = ["overview", "alerts", "sources", "settings"]
         guard pages.contains(page) else { fail("open takes " + pages.joined(separator: ", ")) }
         _ = send(.show(pane: page))
@@ -214,6 +230,7 @@ case "help", "--help", "-h":
     print(usage)
 
 case "version", "--version", "-v":
+    done()
     print("velto \(version)")
 
 default:

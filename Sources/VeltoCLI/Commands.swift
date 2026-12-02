@@ -26,7 +26,7 @@ func required(_ what: String) -> String {
 
 /// Fails on anything left over, so a typo like `--sourse` isn't silently ignored.
 func done() {
-    if let extra = args.first { fail("unexpected argument \"\(extra)\"") }
+    if let message = Parse.unexpected(args) { fail(message) }
 }
 
 func onOff(_ value: String, _ name: String) -> Bool {

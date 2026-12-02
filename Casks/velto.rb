@@ -29,8 +29,28 @@ cask "velto" do
 
   uninstall quit: "co.varell.velto"
 
-  zap trash: [
-    "~/Library/Application Support/co.varell.velto",
-    "~/Library/Preferences/co.varell.velto.plist",
-  ]
+  zap script: {
+        executable:   "/bin/sh",
+        args:         [
+          "-c",
+          <<~SH,
+            "$1" claude disconnect >/dev/null 2>&1
+            for service in co.varell.velto co.varell.velto.webhook; do
+              while /usr/bin/security delete-generic-password -s "$service" >/dev/null 2>&1; do :; done
+            done
+          SH
+          "velto-zap",
+          "#{appdir}/Velto.app/Contents/Helpers/velto",
+        ],
+        must_succeed: false,
+      },
+      trash:  [
+        "~/Library/Application Support/co.varell.velto",
+        "~/Library/Preferences/co.varell.velto.plist",
+      ]
+
+  caveats <<~EOS
+    If Velto is connected to Claude Code's status line, run `velto claude disconnect` before
+    `brew uninstall`. `brew uninstall --zap velto` does this and also deletes stored credentials.
+  EOS
 end

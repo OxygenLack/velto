@@ -74,6 +74,22 @@ import Testing
         #expect(!publish.contains { $0.contains("<notes>") }, "the retry hint names the kept notes file")
     }
 
+    @Test("#13: only zap disconnects Claude Code's status line and deletes Keychain items") func caskZap() throws {
+        let cask = try Self.text("Casks/velto.rb")
+        let zap = try #require(cask.range(of: "zap script:"))
+        let caveats = try #require(cask.range(of: "caveats"))
+        let zapStanza = cask[zap.lowerBound..<caveats.lowerBound]
+        #expect(zapStanza.contains("claude disconnect"))
+        #expect(zapStanza.contains("co.varell.velto.webhook") && zapStanza.contains("delete-generic-password"))
+        #expect(zapStanza.contains("Contents/Helpers/velto"), "the bundled CLI, which still exists when zap's script runs")
+        // `uninstall` also runs on `brew upgrade`, which must not disconnect or delete anything.
+        let uninstall = cask.components(separatedBy: "\n").filter { $0.trimmingCharacters(in: .whitespaces).hasPrefix("uninstall") }
+        #expect(uninstall == ["  uninstall quit: \"co.varell.velto\""])
+        #expect(cask[caveats.lowerBound...].contains("velto claude disconnect"))
+        let usage = try Self.text("docs/USAGE.md")
+        #expect(usage.contains("Run `velto claude disconnect` before `brew uninstall`"))
+    }
+
     static func run(_ command: String, in directory: URL, path: URL, output: Pipe? = nil) throws -> Int32 {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/bash")

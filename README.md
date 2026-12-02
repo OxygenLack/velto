@@ -60,6 +60,8 @@ Update with `brew upgrade --cask varell-co/velto/velto`, or download the ZIP fro
 
 Velto polls the endpoints you configure, caches alert data on your Mac, and stores source tokens and passwords in macOS Keychain. See the [supported endpoints and authentication options](docs/USAGE.md#sources).
 
+To uninstall, run `velto claude disconnect` first if Velto sits in Claude Code's status line, then `brew uninstall --cask velto`. `brew uninstall --zap --cask velto` also disconnects, deletes the stored tokens and passwords, and removes Velto's settings and data.
+
 Moving from Pulse? Velto imports your sources, including Mimir Alertmanager and command sources. Review the import notes in Settings before enabling sources that run a command. [Import details](docs/USAGE.md)
 
 <p align="center">

@@ -43,6 +43,27 @@ enum Secrets {
         try KeychainError.check(SecItemDelete(query(id) as CFDictionary), allowing: [errSecItemNotFound])
     }
 
+    /// Deletes every item of `service` whose account isn't in `ids`: secrets of sources removed while Velto
+    /// wasn't running, or left by a method change in an older version. Reads attributes only, never secrets.
+    static func sweep(service: String = Store.bundleID, keeping ids: Set<UUID>) throws {
+        // A run with `VELTO_HOME` reads another config, which says nothing about the installed app's items.
+        if let home = ProcessInfo.processInfo.environment["VELTO_HOME"], !home.isEmpty { return }
+        let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service]
+        var query = base
+        query[kSecReturnAttributes as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitAll
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return }
+        try KeychainError.check(status)
+        let accounts = (result as? [[String: Any]] ?? []).compactMap { $0[kSecAttrAccount as String] as? String }
+        for account in KeychainError.orphans(accounts, keeping: ids) {
+            var item = base
+            item[kSecAttrAccount as String] = account
+            try KeychainError.check(SecItemDelete(item as CFDictionary), allowing: [errSecItemNotFound])
+        }
+    }
+
     static func credentials(for source: Source) async throws -> Credentials {
         switch source.auth {
         case .none: return Credentials()

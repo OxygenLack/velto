@@ -37,7 +37,13 @@ final class EventRouter: ObservableObject {
     private static let approvalLifetime: TimeInterval = 900
 
     init() {
-        do { settings = try Store.loadRouting() }
+        do {
+            settings = try Store.loadRouting()
+            // Connections of destinations that no longer exist. Only after a successful load: an unreadable
+            // routing.json says nothing about which connections are still in use.
+            do { try Secrets.sweep(service: WebhookKeychain.service, keeping: Set(settings.destinations.map(\.connectionID))) }
+            catch { NSLog("Velto: %@", (error as? LocalizedError)?.errorDescription ?? "\(error)") }
+        }
         catch {
             settingsReadable = false
             settings.paused = true

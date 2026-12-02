@@ -74,8 +74,12 @@ final class Monitor: ObservableObject {
         recentEvents = History.load(since: Date().addingTimeInterval(-History.flapWindow))
         savedReminded = Store.loadState().lastReminded
         lastReminded = Reminders.seed(snapshot.sources, now: Date(), keeping: savedReminded)
-        // With an unreadable config the sources are unknown: keep the cached snapshot instead of emptying it.
-        if configError == nil { reconcile() }
+        // With an unreadable config the sources are unknown: keep the cached snapshot instead of emptying it,
+        // and keep every Keychain item.
+        if configError == nil {
+            reconcile()
+            persist("Keychain") { try Secrets.sweep(keeping: Set(config.sources.filter(\.usesStoredSecret).map(\.id))) }
+        }
         schedulePauseEnd()
     }
 
@@ -308,7 +312,9 @@ final class Monitor: ObservableObject {
         var copy = config.sources[index]
         copy.id = UUID()
         copy.name = (copy.name.isEmpty ? copy.displayName : copy.name) + " copy"
-        persist("Keychain") { if let secret = try Secrets.read(id) { try Secrets.write(secret, for: copy.id) } }
+        if copy.usesStoredSecret {
+            persist("Keychain") { if let secret = try Secrets.read(id) { try Secrets.write(secret, for: copy.id) } }
+        }
         update { $0.sources.insert(copy, at: index + 1) }
         return copy
     }
@@ -327,6 +333,10 @@ final class Monitor: ObservableObject {
         change(&config)
         guard config != old else { return }
         for source in config.sources {
+            // Method None or Token command, or a kind without authentication: the stored secret is unused.
+            if let before = old.sources.first(where: { $0.id == source.id }), before.usesStoredSecret, !source.usesStoredSecret {
+                persist("Keychain") { try Secrets.delete(source.id) }
+            }
             if let before = old.sources.first(where: { $0.id == source.id }), Source.connectionChanged(before, source),
                let index = snapshot.sources.firstIndex(where: { $0.id == source.id }) {
                 // Alerts from the old URL must not show up as if they came from the new one.

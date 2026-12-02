@@ -18,4 +18,10 @@ public struct KeychainError: LocalizedError, Equatable, Sendable {
         guard status != errSecSuccess, !allowed.contains(status) else { return }
         throw KeychainError(status: status)
     }
+
+    /// Keychain accounts (source or connection ids) that belong to nothing in `ids`, so their items can go.
+    /// An account that isn't a UUID can't belong to anything either.
+    public static func orphans(_ accounts: [String], keeping ids: Set<UUID>) -> [String] {
+        accounts.filter { account in UUID(uuidString: account).map { !ids.contains($0) } ?? true }
+    }
 }

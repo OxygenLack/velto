@@ -110,6 +110,12 @@ extension Source {
     /// A source just added with "Other Source…" and not filled in yet: reused by the next "Add Source"
     /// and dropped when its editor closes. A kind without a URL (probes, This Mac) is never blank.
     public var isBlank: Bool { kind.needsURL && url.isEmpty && name.isEmpty }
+
+    /// Whether checks read a secret from the Keychain: the kind takes authentication and the method is a
+    /// bearer token, a password or an API key. Otherwise a stored item is unused and is deleted.
+    public var usesStoredSecret: Bool {
+        !kind.authMethods.isEmpty && [.bearer, .basic, .apiKey].contains(auth)
+    }
 }
 
 /// Why a source can't be saved, in the CLI's terse style.

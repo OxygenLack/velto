@@ -3,9 +3,11 @@ import Security
 import VeltoCore
 
 enum WebhookKeychain {
+    static let service = Store.bundleID + ".webhook"
+
     private static func query(_ id: UUID) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: Store.bundleID + ".webhook",
+         kSecAttrService as String: service,
          kSecAttrAccount as String: id.uuidString]
     }
 

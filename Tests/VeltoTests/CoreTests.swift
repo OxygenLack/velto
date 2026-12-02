@@ -223,6 +223,19 @@ extension CoreTests {
         #expect(ats == "Plain http:// blocked by macOS · use https://")
         #expect(ats != URLError(.appTransportSecurityRequiresSecureConnection).localizedDescription)
     }
+
+    @Test("Only a method that reads the Keychain keeps a stored secret (#117)") func storedSecret() {
+        #expect(Source(kind: .prometheus, auth: .bearer).usesStoredSecret)
+        #expect(Source(kind: .prometheus, auth: .basic).usesStoredSecret && Source(kind: .uptimeKuma, auth: .apiKey).usesStoredSecret)
+        #expect(!Source(kind: .prometheus, auth: .none).usesStoredSecret)
+        #expect(!Source(kind: .prometheus, auth: .command).usesStoredSecret)
+        #expect(!Source(kind: .thisMac, auth: .bearer).usesStoredSecret, "a kind without authentication")
+
+        let kept = UUID(), gone = UUID()
+        let orphans = KeychainError.orphans([kept.uuidString, gone.uuidString, "not-a-uuid"], keeping: [kept])
+        #expect(orphans == [gone.uuidString, "not-a-uuid"], "only accounts absent from the config")
+        #expect(KeychainError.orphans([kept.uuidString], keeping: [kept]).isEmpty)
+    }
 }
 
 @Suite struct SanitizingTests {

@@ -338,6 +338,8 @@ struct SourceEditor: View {
             testResult = nil
             let old = saved ?? new
             saved = new
+            // `Monitor.update` deletes the unused secret; clear the field so it doesn't come back.
+            if old.usesStoredSecret, !new.usesStoredSecret { secret = "" }
             monitor.update { config in
                 if let index = config.sources.firstIndex(where: { $0.id == new.id }) {
                     config.sources[index] = config.sources[index].applying(edit: old, new)

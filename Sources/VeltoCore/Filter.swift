@@ -29,9 +29,12 @@ public struct AlertFilter: Codable, Equatable, Sendable {
             .contains { $0?.localizedCaseInsensitiveContains(query) == true }
     }
 
-    /// The environments present, for a picker: only offer what would match something.
+    /// The environments present, for a picker: only offer what would match something. Matching ignores case,
+    /// so `prod` and `Prod` are one entry, spelled as the first alert has it; the order is stable.
     public static func environments(in alerts: [Alert]) -> [String] {
-        Array(Set(alerts.compactMap(\.environment))).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        var seen = Set<String>()
+        let unique = alerts.compactMap(\.environment).filter { seen.insert($0.lowercased()).inserted }
+        return unique.sorted { ($0.lowercased(), $0) < ($1.lowercased(), $1) }
     }
 }
 

@@ -25,7 +25,8 @@ import Testing
         #expect(all.filter(AlertFilter(text: "api-01").matches).map(\.id) == ["m"], "text matches target")
         #expect(all.filter(AlertFilter(text: "memory").matches).map(\.id) == ["m"], "text matches name")
         #expect(all.filter(AlertFilter(minimum: .critical).matches).map(\.id) == ["m", "d3"], "severity filter")
-        #expect(AlertFilter.environments(in: all) == ["prod", "Prod", "staging"] || AlertFilter.environments(in: all).count == 3, "environments listed")
+        #expect(AlertFilter.environments(in: all) == ["prod", "staging"], "environments listed once, whatever their case")
+        #expect(AlertFilter.environments(in: [d4, mem, d2]) == ["Prod", "staging"], "the first spelling wins")
 
         let groups = Grouping.group(all, scope: "s")
         try #require(groups.map(\.name) == ["DiskSpaceLow", "HighMemoryUsage"], "group order follows first appearance")

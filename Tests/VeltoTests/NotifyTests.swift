@@ -34,7 +34,7 @@ import Testing
 
         let text = Render.alerts(snapshot([ok(prod, all)]), grouped: true, style: .init(color: false), now: now)
         #expect(text.contains("● DiskSpaceLow ×3      postgres-02, postgres-03, postgres-04\n"), "grouped row")
-        #expect(text.contains("● HighMemoryUsage      api-01\n"), "single-alert group renders as a plain row")
+        #expect(text.contains("● HighMemoryUsage      api-01 · staging\n"), "single-alert group renders as a plain row, with its environment (#71)")
         let filtered = Render.alerts(snapshot([ok(prod, all)]), filter: AlertFilter(environment: "staging"), style: .init(color: false), now: now)
         #expect(filtered.contains("production  4 firing") && !filtered.contains("DiskSpaceLow"), "env filter narrows rows, not the source's count (#33)")
         #expect(try! Store.decoder.decode(AlertFilter.self, from: Data("{}".utf8)) == AlertFilter(), "empty filter decodes")

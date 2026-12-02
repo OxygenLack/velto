@@ -469,7 +469,8 @@ private struct AlertRow: View {
         if let until = alert.snoozedUntil, alert.isSnoozed(now: now) {
             return [alert.target, "snoozed until \(Format.until(until, now: now))"].compactMap { $0 }.joined(separator: " · ")
         }
-        return [alert.target, alert.activeAt.map { Format.duration(now.timeIntervalSince($0)) }, alert.owner].compactMap { $0 }.joined(separator: " · ")
+        return [alert.target, alert.activeAt.map { Format.duration(now.timeIntervalSince($0)) }, alert.owner, alert.environment]
+            .compactMap { $0 }.joined(separator: " · ")
     }
 
     private func copy(_ text: String) {

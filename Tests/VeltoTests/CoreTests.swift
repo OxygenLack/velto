@@ -120,6 +120,21 @@ import Testing
         #expect(json?["status"] as? String == "partial" && json?["firing"] as? Int == 2, "json summary")
     }
 
+    @Test("velto alerts prints what USAGE.md promises (#71)") func alertContext() {
+        let disks = ["postgres-02", "postgres-03", "postgres-04"].enumerated().map { index, target in
+            Alert(id: "d\(index)", name: "DiskSpaceLow", severity: .warning, target: target)
+        }
+        let grouped = Render.alerts(snapshot([ok(prod, disks)]), grouped: true, style: .init(color: false), now: now)
+        #expect(grouped.contains("DiskSpaceLow ×3") && grouped.contains("postgres-02, postgres-03, postgres-04"))
+
+        var alert = Alert(id: "e", name: "HighLatency", severity: .critical, target: "api-01")
+        alert.labels = ["team": "platform", "env": "prod"]
+        alert.annotations = ["dashboard_url": "https://grafana.example.com/d/abc"]
+        let text = Render.alerts(snapshot([ok(prod, [alert])]), style: .init(color: false), now: now)
+        #expect(text.contains("api-01 · platform · prod"), "environment after the owner")
+        #expect(text.contains("dashboard: https://grafana.example.com/d/abc"))
+    }
+
     @Test("Format.resets") func resets() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!

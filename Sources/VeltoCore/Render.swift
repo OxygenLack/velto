@@ -86,12 +86,15 @@ public enum Render {
                     out += "    " + style.muted("◌ " + pad(alert.name) + "  " + [alert.target, "snoozed until \(Format.clock(until))"].compactMap { $0 }.joined(separator: " · ")) + "\n"
                     continue
                 }
-                let place = [alert.target, alert.activeAt.map { Format.duration(now.timeIntervalSince($0)) }, alert.owner].compactMap { $0 }.joined(separator: " · ")
+                let place = [alert.target, alert.activeAt.map { Format.duration(now.timeIntervalSince($0)) }, alert.owner, alert.environment]
+                    .compactMap { $0 }.joined(separator: " · ")
                 out += "    " + style.severity(alert.severity, "●") + " " + pad(alert.name) + "  " + style.muted(place)
                     + (alert.isNew(now: now) ? "  " + style.info("new") : "")
                     + (alert.flapCount.map { "  " + style.warning("⟳ \($0)× in 1h") } ?? "") + "\n"
                 if alert.opensInExplore, let explore = alert.safeURL { out += "      " + style.muted("explore: \(explore.absoluteString)") + "\n" }
                 if let runbook = alert.runbookURL { out += "      " + style.muted("runbook: \(runbook.absoluteString)") + "\n" }
+                // The snapshot has no dashboard link host, so only an explicit annotation link (as in xbar).
+                if let dashboard = alert.dashboardURL(base: "") { out += "      " + style.muted("dashboard: \(dashboard.absoluteString)") + "\n" }
             }
             // A paused source's cached checks are not current: like `breaches`, leave them out.
             for check in group.breaches where filter.minimum >= check.state.severity {

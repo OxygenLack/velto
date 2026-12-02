@@ -833,10 +833,13 @@ private struct AlertListRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(alert.name).font(.system(size: 13.5, weight: .semibold))
                 if let summary = alert.summary { Text(summary).font(.system(size: 12.5)).foregroundStyle(Glass.muted).lineLimit(2) }
-                if alert.target != nil || alert.owner != nil {
+                if alert.target != nil || alert.owner != nil || alert.environment != nil {
                     HStack(spacing: 6) {
                         if let target = alert.target { Text(target).font(.system(size: 11.5, design: .monospaced)) }
                         if let owner = alert.owner { Text(alert.target == nil ? owner : "· \(owner)").font(.system(size: 11.5)) }
+                        if let environment = alert.environment {
+                            Text(alert.target == nil && alert.owner == nil ? environment : "· \(environment)").font(.system(size: 11.5))
+                        }
                     }
                     .foregroundStyle(Glass.muted.opacity(0.7))
                 }

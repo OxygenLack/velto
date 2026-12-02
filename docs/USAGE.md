@@ -52,7 +52,7 @@ Choose **Probes** as the source type to check services directly. Use **Add Probe
 
 | Probe | Target | Healthy | Firing |
 |---|---|---|---|
-| HTTP | a full URL | status 200–399 (or your range) | any other status, or no answer |
+| HTTP | a full URL | status 200–399 (or your `expectStatus` range) | any other status, or no answer |
 | TCP port | `host:port` | the port accepts a connection | closed or no answer within 5 s |
 | TLS certificate | `host` or `host:port` | more than 14 days left | warning under 14 days, critical under 7 or untrusted |
 | DNS | a host name | it resolves | it doesn't |
@@ -60,6 +60,8 @@ Choose **Probes** as the source type to check services directly. Use **Add Probe
 | SSH | `host` or `host:port` (22) | an `SSH-` banner within 5 s; shows the server version | no banner, or the port is closed |
 
 Ping needs no root: it uses macOS's unprivileged ICMP sockets.
+
+To accept other HTTP statuses, set `expectStatus` on the probe in the source's JSON, for example `"expectStatus": [200, 299]` for 200 to 299: `velto source show Probes --json > probes.json`, edit, then `velto source apply probes.json`. The editor and `--probe` don't set it.
 
 ## This Mac
 
@@ -149,9 +151,9 @@ When an alert carries them, Velto shows the links people need during an incident
 |---|---|
 | Explore | the alert's `generatorURL` with a PromQL `g0.expr`, when the source has an Explore URL and data source (Alertmanager and Grafana sources) |
 | Runbook | annotation `runbook_url`, `runbook` or `playbook` (http and https links only) |
-| Dashboard | annotation `dashboard_url` or `grafana_url`; otherwise Grafana's `__dashboardUid__` and `__panelId__`, opened on the source's dashboard link host (or a Grafana source's URL) |
+| Dashboard | annotation `dashboard_url` or `grafana_url`; otherwise Grafana's `__dashboardUid__` and `__panelId__`, opened on the source's dashboard link host (or a Grafana source's URL). `velto alerts` prints only the annotation links |
 | Owner | label `team`, `owner`, `squad` or `service_owner` |
-| Environment | label `env`, `environment`, `cluster` or `tenant` |
+| Environment | label `env`, `environment`, `cluster` or `tenant`; shown after the target and owner, and used by the environment filter and `--env` |
 
 **Grafana Explore.** Alertmanager alerts, Mimir's included, link to the Prometheus graph page, often as a relative `/graph?g0.expr=…` that opens nothing. In an Alertmanager or Grafana source's editor, under Advanced, set **Explore URL** (your Grafana, e.g. `https://grafana.example.com`) and **Explore data source** (the UID of the Prometheus or Mimir data source) and clicking the alert opens its expression in Grafana Explore over the last hour. **Alert link base** resolves other relative links, e.g. `https://mimir.example.com/prometheus`; absolute links open as they are. An alert left with no usable link opens the source's dashboard link, or nothing. The new link applies from the next check. From the terminal: `velto source edit "Mimir Alertmanager" --explore-url https://grafana.example.com --explore-datasource mimir-prod --generator-base-url https://mimir.example.com/prometheus`.
 
@@ -268,7 +270,7 @@ Presets:
 velto alerts                      # firing alerts, grouped by source
 velto alerts --severity critical  # only critical
 velto alerts --env prod           # only alerts labeled env, environment, cluster or tenant = prod
-velto alerts --group              # fold same-name alerts: "DiskSpaceLow ×3  postgres-02, -03, -04"
+velto alerts --group              # fold same-name alerts: "DiskSpaceLow ×3  postgres-02, postgres-03, postgres-04"
 velto status                      # "3 firing", "All clear", "2 firing · 1 offline" …
 velto checks                      # pinned queries, target health and probes (also --source, --json)
 velto history --since 7d          # what fired and resolved, newest first (also --source, --format csv|json)

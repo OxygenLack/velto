@@ -87,6 +87,25 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    /// An alert that got worse under the same id, re-posted under its own id so it replaces the first
+    /// notification, with the sound of its new severity.
+    func postEscalated(_ worse: [(source: SourceSnapshot, alert: Alert)]) {
+        guard Self.isEnabled, let center, !worse.isEmpty else { return }
+        if worse.count > 3 {
+            let content = batch(title: "\(worse.count) alerts got worse", worse)
+            content.categoryIdentifier = Self.batchCategory
+            if config().sound.plays(for: worse.map(\.alert.severity).min() ?? .none) { content.sound = .default }
+            add(content, id: "escalated-\(UUID().uuidString)", in: center)
+            return
+        }
+        for (source, alert) in worse {
+            let content = alertContent(alert, in: source)
+            content.title = alert.name
+            content.body = "Now \(alert.severity.label.lowercased())" + (alert.summary.map { " · \($0)" } ?? "")
+            add(content, id: id(source, alert), in: center)
+        }
+    }
+
     /// "Still firing": the same alert, re-posted under its own id so it replaces the first notification.
     func postReminders(_ due: [(source: SourceSnapshot, alert: Alert)]) {
         guard Self.isEnabled, let center, !due.isEmpty else { return }

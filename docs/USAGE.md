@@ -177,7 +177,7 @@ Quiet hours (Settings) pause notifications during a time window, optionally lett
 
 ## Notifications
 
-Velto notifies when an alert starts firing. Settings → Notifications tunes what reaches you; none of it changes counts, the menu or status lines.
+Velto notifies when an alert starts firing, and again when a firing alert gets worse under the same id (warning to critical, a Healthchecks check from grace to down); that notification replaces the first one, follows the same rules and has no history entry of its own. Settings → Notifications tunes what reaches you; none of it changes counts, the menu or status lines.
 
 - **Only for:** all alerts, warning and critical, or critical only. Alerts without a severity always notify.
 - **Per source:** each source's editor has **Notify for**: all alerts, critical only, or off.

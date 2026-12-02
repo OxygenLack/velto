@@ -29,6 +29,8 @@ final class Monitor: ObservableObject {
 
     /// Alerts that started firing since the previous successful check of their source.
     var onNewAlerts: (([(source: SourceSnapshot, alert: Alert)]) -> Void)?
+    /// Alerts whose severity got worse under the same id.
+    var onEscalatedAlerts: (([(source: SourceSnapshot, alert: Alert)]) -> Void)?
     /// Alerts that stopped firing, when the user asked to hear about it.
     var onResolvedAlerts: (([(source: SourceSnapshot, alert: Alert)]) -> Void)?
     /// Every alert that stopped firing, notifiable or not: its delivered notification is now out of date.
@@ -187,6 +189,7 @@ final class Monitor: ObservableObject {
             case .infrastructure(let events): onInfrastructureEvents?(events)
             case .ended(let items): onEndedAlerts?(items)
             case .newAlerts(let items): onNewAlerts?(items)
+            case .escalated(let items): onEscalatedAlerts?(items)
             case .resolved(let items): onResolvedAlerts?(items)
             case .reminders(let items): onReminders?(items)
             case let .outages(down, up): onOutages?(down, up)

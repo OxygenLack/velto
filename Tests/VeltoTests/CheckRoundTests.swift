@@ -10,6 +10,7 @@ import Testing
             case .infrastructure: "infrastructure"
             case .ended: "ended"
             case .newAlerts: "new"
+            case .escalated: "escalated"
             case .resolved: "resolved"
             case .reminders: "reminders"
             case .outages: "outages"
@@ -72,5 +73,19 @@ import Testing
         let before = state.snapshot.sources[0]
         _ = CheckRound.apply([prod.id: .checked(.success(SourceResult()))], polled: [prod], started: now, generation: state.eventGeneration, to: &state, now: now)
         #expect(state.snapshot.sources[0].alerts == before.alerts, "an answer from the old URL is dropped")
+    }
+
+    @Test("#84: a warning that turns critical notifies on a critical-only source") func escalated() {
+        var source = prod; source.notify = .critical
+        var mild = critical; mild.severity = .warning
+        var state = CheckRound.State(config: Config(sources: [source]), snapshot: Snapshot(sources: [ok(source)]))
+        func run(_ alerts: [Alert], at time: Date) -> [CheckRound.Effect] {
+            CheckRound.apply([source.id: .checked(.success(SourceResult(alerts: alerts)))], polled: [source], started: time,
+                             generation: state.eventGeneration, to: &state, now: time)
+        }
+        #expect(!names(run([mild], at: now)).contains("new"), "a warning is filtered by Critical only")
+        let worse = run([critical], at: now + 60)
+        #expect(names(worse) == ["escalated"], "no history, no new alert: \(names(worse))")
+        if case .escalated(let items) = worse.first { #expect(items.map(\.alert.severity) == [.critical]) }
     }
 }

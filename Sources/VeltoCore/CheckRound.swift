@@ -44,6 +44,8 @@ public enum CheckRound {
         /// Every alert that stopped firing, notifiable or not: its delivered notification is out of date.
         case ended([Item])
         case newAlerts([Item])
+        /// Alerts that got worse under the same id: re-posted under their notification id.
+        case escalated([Item])
         /// Only when the user asked to hear about resolved alerts.
         case resolved([Item])
         case reminders([Item])
@@ -56,6 +58,7 @@ public enum CheckRound {
                              to state: inout State, now: Date) -> [Effect] {
         var started: [Item] = []
         var ended: [Item] = []
+        var escalated: [Item] = []
         var checked: [SourceSnapshot] = []
         var events: [InfrastructureEvent] = []
         for index in state.snapshot.sources.indices {
@@ -88,6 +91,7 @@ public enum CheckRound {
             }
             started += merged.started.map { (merged.source, $0) }
             ended += merged.ended.map { (merged.source, $0) }
+            escalated += merged.escalated.map { (merged.source, $0) }
             checked.append(merged.source)
         }
         state.snapshot.checkedAt = now
@@ -110,6 +114,8 @@ public enum CheckRound {
         let new = started.filter(notifiable)
         let resolved = ended.filter(notifiable)
         if !new.isEmpty { effects.append(.newAlerts(new)) }
+        let worse = escalated.filter(notifiable)
+        if !worse.isEmpty { effects.append(.escalated(worse)) }
         if !resolved.isEmpty, config.notifyResolved { effects.append(.resolved(resolved)) }
         let remind = reminders.filter(notifiable)
         if !remind.isEmpty { effects.append(.reminders(remind)) }

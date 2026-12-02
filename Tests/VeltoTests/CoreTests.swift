@@ -307,4 +307,16 @@ extension CoreTests {
         let alerts = Render.alerts(snapshot([unchecked]), style: .init(color: false), now: now)
         #expect(alerts.contains("production  not checked yet") && !alerts.contains("0 firing"), "alerts per-source line")
     }
+
+    @Test("#84: an alert that gets worse under the same id is escalated, not new") func escalation() {
+        var mild = critical; mild.severity = .warning
+        let first = SnapshotMerge.merge(previous: ok(prod, [mild]), result: .success(SourceResult(alerts: [mild])), now: now)
+        let worse = SnapshotMerge.merge(previous: first.source, result: .success(SourceResult(alerts: [critical])), now: now + 60)
+        #expect(worse.escalated.map(\.id) == [critical.id] && worse.started.isEmpty && worse.ended.isEmpty)
+        #expect(worse.source.alerts.first?.firstSeen == first.source.alerts.first?.firstSeen, "keeps its first sighting")
+        let better = SnapshotMerge.merge(previous: worse.source, result: .success(SourceResult(alerts: [mild])), now: now + 120)
+        #expect(better.escalated.isEmpty, "critical to warning is not escalated")
+        let same = SnapshotMerge.merge(previous: worse.source, result: .success(SourceResult(alerts: [critical])), now: now + 120)
+        #expect(same.escalated.isEmpty, "unchanged severity is not escalated")
+    }
 }

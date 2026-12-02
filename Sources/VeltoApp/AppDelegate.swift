@@ -89,6 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         monitor.$snapshot.sink { [weak self] snapshot in self?.updateStatusItem(snapshot) }.store(in: &subscriptions)
         monitor.onNewAlerts = { [weak self] alerts in self?.notifier.post(alerts) }
+        monitor.onEscalatedAlerts = { [weak self] alerts in self?.notifier.postEscalated(alerts) }
         monitor.onResolvedAlerts = { [weak self] alerts in self?.notifier.postResolved(alerts) }
         monitor.onEndedAlerts = { [weak self] alerts in self?.notifier.withdraw(alerts) }
         monitor.onReminders = { [weak self] alerts in self?.notifier.postReminders(alerts) }

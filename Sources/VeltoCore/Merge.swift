@@ -8,6 +8,9 @@ public struct MergeResult: Sendable {
     public var started: [Alert]
     /// Alerts that stopped firing in this check, under the same baseline rule.
     public var ended: [Alert]
+    /// Alerts still firing under the same id whose severity got worse (warning to critical, Healthchecks
+    /// grace to down). Not new, so no history event; worth a notification of their own.
+    public var escalated: [Alert] = []
 }
 
 /// Folds one check result into a source's previous state. Pure, so the checks can pin it down; the app
@@ -39,10 +42,12 @@ public enum SnapshotMerge {
         let hasBaseline = previous.lastSuccess != nil
         let known = Dictionary(previous.alerts.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var started: [Alert] = []
+        var escalated: [Alert] = []
         next.alerts = fresh.map { alert in
             var alert = alert
             if let before = known[alert.id] {
                 alert.firstSeen = before.firstSeen ?? previous.lastSuccess ?? now
+                if alert.severity < before.severity { escalated.append(alert) }
             } else if hasBaseline {
                 alert.firstSeen = now
                 started.append(alert)
@@ -58,7 +63,7 @@ public enum SnapshotMerge {
         next.resolved = Array((ended.map { ResolvedAlert(alert: $0, resolvedAt: now) } + carried).prefix(resolvedLimit))
         next.error = nil
         next.lastSuccess = now
-        return MergeResult(source: next, started: started, ended: ended)
+        return MergeResult(source: next, started: started, ended: ended, escalated: escalated)
     }
 
     static func trimmed(_ alert: Alert) -> Alert {

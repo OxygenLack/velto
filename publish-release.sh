@@ -90,16 +90,19 @@ sed -i '' -E "s/^  version \".*\"/  version \"$VERSION\"/; s/^  sha256 \".*\"/  
 git add VERSION RELEASE_NOTES.md "$CASK"
 git commit -q -m "chore: release $VERSION"
 RELEASED=true
-git push -q origin main
+# The tap is this repo: the cask on main goes live with the next `brew update`. Publish the tag and the
+# release asset first and push main last, so the cask never points at a ZIP that doesn't exist yet.
 # Push the tag over git: creating it through the API needs the extra "workflow" token scope.
 git tag "$TAG"
 git push -q origin "$TAG"
 
-NOTES="$(mktemp)"
-trap 'rm -f "$NOTES"' EXIT
+# Kept when the release step fails, so the retry hint can name it.
+NOTES="$(mktemp -t velto-notes)"
 awk '/^---$/{exit} {print}' RELEASE_NOTES.md > "$NOTES"
 gh release create "$TAG" "$ARCHIVE" -R "$REPO" --verify-tag --title "Velto $TAG" --notes-file "$NOTES" \
-  || fail "GitHub release failed. Retry: gh release create $TAG $ARCHIVE -R $REPO --verify-tag --title \"Velto $TAG\" --notes-file <notes>"
+  || fail "GitHub release failed; main was not pushed. Retry: gh release create $TAG $ARCHIVE -R $REPO --verify-tag --title \"Velto $TAG\" --notes-file $NOTES && git push origin main"
+rm -f "$NOTES"
+git push -q origin main
 
 if brew list --cask velto >/dev/null 2>&1; then
   echo "Upgrading your Homebrew install..."

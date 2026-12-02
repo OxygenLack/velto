@@ -64,6 +64,16 @@ import Testing
         #expect(dirty.isEmpty, "left behind: \(dirty)")
     }
 
+    @Test("#38: the release asset exists before the cask goes live on main") func releaseBeforeCask() throws {
+        let publish = try Self.commands("publish-release.sh")
+        let release = try #require(publish.firstIndex { $0.hasPrefix("gh release create") })
+        let tag = try #require(publish.firstIndex { $0.hasPrefix("git push -q origin \"$TAG\"") })
+        let main = try #require(publish.firstIndex { $0.hasPrefix("git push -q origin main") })
+        #expect(tag < release && release < main)
+        #expect(publish.filter { $0.hasPrefix("git push -q origin main") }.count == 1)
+        #expect(!publish.contains { $0.contains("<notes>") }, "the retry hint names the kept notes file")
+    }
+
     static func run(_ command: String, in directory: URL, path: URL, output: Pipe? = nil) throws -> Int32 {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/bash")

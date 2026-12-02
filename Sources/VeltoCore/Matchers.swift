@@ -41,18 +41,24 @@ public struct LabelMatcher: Codable, Hashable, Sendable, Identifiable {
 
     public var isValid: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty && (!op.isRegex || Self.regex(value) != nil) }
 
+    /// A pseudo-label holding the alert's id, so a local snooze can pick one alert that has no labels
+    /// (CI, status pages, Healthchecks). Never part of an upstream silence: those alerts have labels.
+    public static let idLabel = "__alert_id__"
+
     /// `alertname` falls back to the alert's name: sources without labels (status pages, Docker) still match.
     static func value(of label: String, in alert: Alert) -> String {
         if let value = alert.labels[label] { return value }
+        if label == idLabel { return alert.id }
         return label == "alertname" ? alert.name : ""
     }
 
     /// `instance="db-02"`.
     public var text: String { "\(name)\(op.rawValue)\"\(value)\"" }
 
-    /// The matchers that pick exactly this alert: its labels, or its name when it has none.
+    /// The matchers that pick exactly this alert: its labels, or its name and id when it has none (names
+    /// like "Pipeline failed" repeat across repos).
     public static func exact(_ alert: Alert) -> [LabelMatcher] {
-        guard !alert.labels.isEmpty else { return [LabelMatcher("alertname", .equal, alert.name)] }
+        guard !alert.labels.isEmpty else { return [LabelMatcher("alertname", .equal, alert.name), LabelMatcher(idLabel, .equal, alert.id)] }
         var labels = alert.labels
         if labels["alertname"] == nil { labels["alertname"] = alert.name }
         // alertname first, then the rest alphabetically: the order people read them in.

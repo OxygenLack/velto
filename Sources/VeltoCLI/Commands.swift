@@ -114,9 +114,12 @@ func snoozeCommand() {
     let (entry, alerts) = oneSource(findAlerts(alert, source: source, target: target), alert)
     // By id or by target: those alerts. By name: every alert with the name, now and later, as in the menu.
     let exact = target != nil || alerts.allSatisfy { $0.id == alert }
-    if untilResolved {
-        let conditions = exact && alerts.count == 1 ? LabelMatcher.exact(alerts[0]) : [LabelMatcher("alertname", .equal, alerts[0].name)]
-        print(send(.snoozeMatching(source: entry.id, matchers: conditions, until: end, untilResolved: true)) ?? "")
+    if untilResolved && exact {
+        for alert in alerts {
+            print(send(.snoozeMatching(source: entry.id, matchers: LabelMatcher.exact(alert), until: end, untilResolved: true)) ?? "")
+        }
+    } else if untilResolved {
+        print(send(.snoozeMatching(source: entry.id, matchers: [LabelMatcher("alertname", .equal, alerts[0].name)], until: end, untilResolved: true)) ?? "")
     } else if exact {
         for alert in alerts { print(send(.snooze(source: entry.id, alert: alert, byName: false, until: end)) ?? "") }
     } else {

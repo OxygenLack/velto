@@ -26,7 +26,17 @@ import Testing
 
         let exact = LabelMatcher.exact(db)
         #expect(exact.map(\.name) == ["alertname", "env", "instance"] && exact.allSatisfy { $0.op == .equal }, "exact: alertname first")
-        #expect(LabelMatcher.exact(plain).map(\.text) == [#"alertname="GitHub degraded""#])
+        #expect(LabelMatcher.exact(plain).map(\.text) == [#"alertname="GitHub degraded""#, #"__alert_id__="2""#])
+    }
+
+    @Test("Exact snooze of an alert without labels") func exactWithoutLabels() {
+        let a = Alert(id: "gl:group/a", name: "Pipeline failed", severity: .critical, target: "group/a@main")
+        let b = Alert(id: "gl:group/b", name: "Pipeline failed", severity: .critical, target: "group/b@main")
+        let exact = LabelMatcher.exact(a)
+        #expect(exact.matches(a) && !exact.matches(b), "the same name in another repo is not caught")
+        let source = UUID()
+        let mute = Mute(sourceID: source, alertName: "Pipeline failed", until: Date(), matchers: exact, untilResolved: true)
+        #expect(mute.matches(a, in: source) && !mute.matches(b, in: source))
     }
 
     @Test("Matcher snoozes") func mutes() throws {

@@ -286,7 +286,8 @@ public enum Format {
         return "\(parts.day ?? 1) \(months[((parts.month ?? 1) - 1) % 12]) \(clock(date, calendar: calendar))"
     }
 
-    /// "resets in 1 h 42 m" when less than a day away, else "resets Thu 09:00".
+    /// "resets in 1 h 42 m" when less than a day away, "resets Thu 09:00" within six days, else
+    /// "resets 12 Mar 09:00", so a weekday never reads as the coming one when it is a week or more away.
     public static func resets(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
         let seconds = date.timeIntervalSince(now)
         if seconds < 86400 {
@@ -294,6 +295,7 @@ public enum Format {
             let h = minutes / 60, m = minutes % 60
             return "resets in " + (h == 0 ? "\(m) m" : m == 0 ? "\(h) h" : "\(h) h \(m) m")
         }
+        if seconds >= 6 * 86400 { return "resets " + until(date, now: now, calendar: calendar) }
         // English day names like the rest of Velto's output, whatever the system language.
         let days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
         let weekday = calendar.component(.weekday, from: date)

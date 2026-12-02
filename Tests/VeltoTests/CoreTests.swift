@@ -128,6 +128,13 @@ import Testing
         #expect(Format.resets(now.addingTimeInterval(42 * 60), now: now, calendar: calendar) == "resets in 42 m")
         let thursday = calendar.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: 9))!
         #expect(Format.resets(thursday, now: now, calendar: calendar) == "resets Thu 09:00")
+        // #88: a week or more away gets a date, not a weekday that reads as the coming one.
+        let friday = calendar.date(from: DateComponents(year: 2026, month: 12, day: 4))!
+        #expect(Format.resets(friday, now: now, calendar: calendar) == "resets Fri 00:00")
+        let nextMonday = calendar.date(from: DateComponents(year: 2026, month: 12, day: 7))!
+        #expect(Format.resets(nextMonday, now: now, calendar: calendar) == "resets 7 Dec 00:00")
+        let later = calendar.date(from: DateComponents(year: 2026, month: 12, day: 22))!
+        #expect(Format.resets(later, now: now, calendar: calendar) == "resets 22 Dec 00:00")
     }
 
     @Test("Per-source check intervals") func intervals() throws {

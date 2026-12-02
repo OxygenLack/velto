@@ -26,6 +26,12 @@ extension Source {
         return merged
     }
 
+    /// Whether a Test result still belongs to the editor: the test ran with `tested` and `testedSecret`, the
+    /// editor now shows `current` and `currentSecret`. A late answer for values since edited isn't shown.
+    public static func isCurrent(_ tested: Source, secret testedSecret: String, _ current: Source, secret currentSecret: String) -> Bool {
+        tested == current && testedSecret == currentSecret
+    }
+
     /// Whether going from `old` to `new` changes where alerts come from, so the cached ones must go.
     /// Name, links (dashboard, Explore, generator base), network condition, notification and menu bar settings, interval and thresholds don't; neither do
     /// pinned queries, target health, This Mac and plan limits, whose checks are replaced by the next check.

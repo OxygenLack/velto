@@ -17,6 +17,7 @@ struct SourceEditor: View {
     @State private var keychainError: String?
     @State private var testResult: TestResult?
     @State private var testing = false
+    @State private var testTask: Task<Void, Never>?
     @FocusState private var nameFocused: Bool
     @FocusState private var urlFocused: Bool
     /// A suggested CI source arrives with a token command and no repos: open the checklist right away.
@@ -335,7 +336,7 @@ struct SourceEditor: View {
         }
         .onChange(of: urlFocused) { focused in if !focused { normalizeURL() } }
         .onChange(of: source) { new in
-            testResult = nil
+            cancelTest()
             let old = saved ?? new
             saved = new
             monitor.update { config in
@@ -358,7 +359,7 @@ struct SourceEditor: View {
             }
         }
         .onChange(of: secret) { value in
-            testResult = nil
+            cancelTest()
             do { try Secrets.write(value, for: source.id); keychainError = nil }
             catch { keychainError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription }
         }
@@ -417,16 +418,28 @@ struct SourceEditor: View {
     }
 
     private func test() {
+        testTask?.cancel()
         testing = true
-        let source = source
-        Task {
+        let source = source, secret = secret
+        testTask = Task {
             let result = await Monitor.test(source)
+            guard !Task.isCancelled else { return }
             testing = false
+            // An edit cancels the test; this also covers one the cancel didn't reach in time.
+            guard Source.isCurrent(source, secret: secret, self.source, secret: self.secret) else { return }
             switch result {
             case .success(let result): testResult = .success(result.total + result.checks.filter(\.state.isBreach).count)
             case .failure(let error): testResult = .failure((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
             }
         }
+    }
+
+    /// The fields changed: a running test no longer measures what is on screen.
+    private func cancelTest() {
+        testTask?.cancel()
+        testTask = nil
+        testing = false
+        testResult = nil
     }
 }
 
@@ -437,6 +450,7 @@ private struct QueryEditor: View {
     let remove: () -> Void
     @State private var result: Check?
     @State private var testing = false
+    @State private var testTask: Task<Void, Never>?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -479,15 +493,22 @@ private struct QueryEditor: View {
             }
         }
         .padding(.vertical, 6)
-        .onChange(of: query) { _ in result = nil }
+        .onChange(of: query) { _ in
+            testTask?.cancel()
+            testing = false
+            result = nil
+        }
     }
 
     private func test() {
+        testTask?.cancel()
         testing = true
         let query = query, source = source
-        Task {
-            result = await Monitor.test(query, on: source)
+        testTask = Task {
+            let checked = await Monitor.test(query, on: source)
+            guard !Task.isCancelled else { return }
             testing = false
+            if query == self.query { result = checked }
         }
     }
 }
@@ -499,6 +520,7 @@ private struct ProbeEditor: View {
     let remove: () -> Void
     @State private var result: Check?
     @State private var testing = false
+    @State private var testTask: Task<Void, Never>?
 
     var body: some View {
         HStack(spacing: 10) {
@@ -518,11 +540,14 @@ private struct ProbeEditor: View {
                     .lineLimit(1)
             }
             Button(testing ? "…" : "Test") {
+                testTask?.cancel()
                 testing = true
                 let probe = probe
-                Task {
-                    result = await ProbeRunner.run(probe, skipTLSVerify: skipTLSVerify)
+                testTask = Task {
+                    let checked = await ProbeRunner.run(probe, skipTLSVerify: skipTLSVerify)
+                    guard !Task.isCancelled else { return }
                     testing = false
+                    if probe == self.probe { result = checked }
                 }
             }
             .buttonStyle(GlassButtonStyle())
@@ -531,7 +556,11 @@ private struct ProbeEditor: View {
                 .buttonStyle(GlassButtonStyle(destructive: true))
                 .help("Remove probe")
         }
-        .onChange(of: probe) { _ in result = nil }
+        .onChange(of: probe) { _ in
+            testTask?.cancel()
+            testing = false
+            result = nil
+        }
     }
 }
 

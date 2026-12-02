@@ -277,6 +277,15 @@ extension CoreTests {
         #expect(empty.switchingKind(from: .prometheus).url == "https://api.pagerduty.com", "empty URL gets the new default")
     }
 
+    @Test("#96: a test result only belongs to the values it ran with") func testIsCurrent() {
+        let tested = Source(name: "Prod", kind: .prometheus, url: "https://prom.example.com", auth: .bearer)
+        #expect(Source.isCurrent(tested, secret: "a", tested, secret: "a"), "nothing changed")
+        var moved = tested
+        moved.url = "https://prom2.example.com"
+        #expect(!Source.isCurrent(tested, secret: "a", moved, secret: "a"), "URL edited while the test ran")
+        #expect(!Source.isCurrent(tested, secret: "a", tested, secret: "b"), "secret edited while the test ran")
+    }
+
     @Test("#22: one source state for every surface") func sourceState() {
         let unchecked = SourceSnapshot(source: prod)
         #expect(SourceState(source: prod, snapshot: unchecked, now: now) == .unchecked, "never checked")

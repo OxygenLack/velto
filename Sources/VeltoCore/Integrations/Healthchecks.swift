@@ -55,7 +55,7 @@ public struct Healthchecks: Integration {
             default: return nil
             }
             let tags = item.tags?.trimmingCharacters(in: .whitespaces)
-            let summary = item.last_ping.flatMap(AlertParser.parseDate).map { "No ping since " + Format.clock($0) } ?? "Never pinged"
+            let summary = item.last_ping.flatMap(AlertParser.parseDate).map { "No ping since " + Format.at($0) } ?? "Never pinged"
             let id = item.unique_key ?? item.uuid ?? item.slug ?? item.name
             return Alert(id: "hc:\(id)", name: item.name, severity: severity, severityLabel: item.status,
                          target: tags.flatMap { $0.isEmpty ? nil : $0 }, summary: summary,

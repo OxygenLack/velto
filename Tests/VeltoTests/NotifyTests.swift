@@ -80,6 +80,20 @@ import Testing
 
         let text = Render.alerts(snapshot([ok(prod, [critical, muted])]), style: .init(color: false), now: now)
         #expect(text.contains("1 firing · 1 snoozed") && text.contains("◌ DiskSpaceLow") && text.contains("snoozed until"), "snoozed in alerts output")
+        var resolved = warning; resolved.snoozedUntil = Mute.resolvedEnd
+        var days = warning; days.snoozedUntil = now.addingTimeInterval(3 * 86400)
+        for output in [Render.alerts(snapshot([ok(prod, [resolved])]), style: .init(color: false), now: now),
+                       Render.xbar(snapshot([ok(prod, [resolved])]), cli: "/bin/velto", now: now)] {
+            #expect(output.contains("snoozed until resolved"), "until resolved, not the year-3000 clock: \(output)")
+        }
+        let weekday = Format.until(days.snoozedUntil!, now: now)
+        #expect(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].contains(String(weekday.prefix(3))), "a 3-day end has its weekday")
+        #expect(Render.alerts(snapshot([ok(prod, [days])]), style: .init(color: false), now: now).contains("snoozed until \(weekday)")
+              && Render.xbar(snapshot([ok(prod, [days])]), cli: "/bin/velto", now: now).contains("snoozed until \(weekday)"))
+        let ping = utc.date(from: DateComponents(year: 2027, month: 1, day: 15, hour: 14, minute: 2))!
+        #expect(Format.at(ping, now: ping.addingTimeInterval(3600), calendar: utc) == "14:02", "a ping today: the time")
+        #expect(Format.at(ping, now: ping.addingTimeInterval(3 * 86400), calendar: utc) == "Fri 14:02", "days ago: the weekday")
+        #expect(Format.at(ping, now: ping.addingTimeInterval(20 * 86400), calendar: utc) == "15 Jan 14:02", "weeks ago: the date")
         #expect(Render.starship(snapshot([ok(prod, [muted])]), now: now) == "" && Render.plain(snapshot([ok(prod, [muted])]), now: now) == "0", "status lines follow Status")
         let config = try Store.decoder.decode(Config.self, from: Data(#"{"sources":[]}"#.utf8))
         #expect(config.mutes.isEmpty && config.quietHours == nil && !config.notifyResolved, "v0.1.0 config loads")

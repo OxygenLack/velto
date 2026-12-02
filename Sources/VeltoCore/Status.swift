@@ -281,6 +281,17 @@ public enum Format {
         if date.timeIntervalSince(now) < 6 * 86400 {
             return "\(days[(calendar.component(.weekday, from: date) - 1) % 7]) \(clock(date, calendar: calendar))"
         }
+        return dated(date, calendar: calendar)
+    }
+
+    /// A past moment in text that is stored rather than redrawn, like a summary: "14:02" today, "Mon 14:02"
+    /// within the last week, "12 Mar 14:02" before that.
+    public static func at(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        now.timeIntervalSince(date) < 6 * 86400 ? until(date, now: now, calendar: calendar) : dated(date, calendar: calendar)
+    }
+
+    /// "12 Mar 09:00".
+    static func dated(_ date: Date, calendar: Calendar) -> String {
         let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
         let parts = calendar.dateComponents([.day, .month], from: date)
         return "\(parts.day ?? 1) \(months[((parts.month ?? 1) - 1) % 12]) \(clock(date, calendar: calendar))"

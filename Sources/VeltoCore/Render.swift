@@ -83,7 +83,7 @@ public enum Render {
                 }
                 let alert = row.alerts[0]
                 if let until = alert.snoozedUntil, alert.isSnoozed(now: now) {
-                    out += "    " + style.muted("◌ " + pad(alert.name) + "  " + [alert.target, "snoozed until \(Format.clock(until))"].compactMap { $0 }.joined(separator: " · ")) + "\n"
+                    out += "    " + style.muted("◌ " + pad(alert.name) + "  " + [alert.target, "snoozed until \(Format.until(until, now: now))"].compactMap { $0 }.joined(separator: " · ")) + "\n"
                     continue
                 }
                 let place = [alert.target, alert.activeAt.map { Format.duration(now.timeIntervalSince($0)) }, alert.owner].compactMap { $0 }.joined(separator: " · ")
@@ -210,7 +210,7 @@ public enum Render {
             }
             for alert in source.alerts {
                 if let until = alert.snoozedUntil, alert.isSnoozed(now: now) {
-                    lines.append("◌ \(clean(alert.name))  snoozed until \(Format.clock(until)) | color=gray trim=false")
+                    lines.append("◌ \(clean(alert.name))  snoozed until \(Format.until(until, now: now)) | color=gray trim=false")
                     continue
                 }
                 let color = switch alert.severity { case .critical: "#E66A56"; case .warning: "#E8AD61"; default: "#78A6D8" }

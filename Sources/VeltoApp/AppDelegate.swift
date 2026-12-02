@@ -107,7 +107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         notifier.start()
         // Staleness depends on the clock, not only on new data, so the title is re-evaluated regularly.
-        clock = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
+        clock = Timer.common(every: 15) { [weak self] _ in
             Task { @MainActor in self.map { $0.updateStatusItem($0.monitor.snapshot) } }
         }
         remote.start()

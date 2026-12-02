@@ -130,6 +130,23 @@ import Testing
         #expect(Format.resets(thursday, now: now, calendar: calendar) == "resets Thu 09:00")
     }
 
+    @Test("Timers fire while a menu is tracking") func commonModeTimer() {
+        // AppKit adds its event tracking and modal panel modes to the main run loop's common modes; a
+        // stand-in mode does the same here, so the test needs no NSApplication.
+        let tracking = RunLoop.Mode("VeltoTestTrackingMode")
+        CFRunLoopAddCommonMode(CFRunLoopGetCurrent(), CFRunLoopMode(tracking.rawValue as CFString))
+        final class Flag: @unchecked Sendable { var fired = false }
+        let common = Flag(), plain = Flag()
+        let timer = Timer.common(every: 0.01, repeats: false, on: .current) { _ in common.fired = true }
+        let defaultOnly = Timer.scheduledTimer(withTimeInterval: 0.01, repeats: false) { _ in plain.fired = true }
+        defer { timer.invalidate(); defaultOnly.invalidate() }
+        let deadline = Date().addingTimeInterval(1)
+        while !common.fired && Date() < deadline { _ = RunLoop.current.run(mode: tracking, before: Date().addingTimeInterval(0.05)) }
+        _ = RunLoop.current.run(mode: tracking, before: Date().addingTimeInterval(0.05))
+        #expect(common.fired, "a common-mode timer fires while the run loop is in another common mode")
+        #expect(!plain.fired, "a scheduledTimer waits for the default mode")
+    }
+
     @Test("Per-source check intervals") func intervals() throws {
         let fast = Source(name: "a", kind: .thisMac)
         let slow = Source(name: "b", kind: .thisMac, refreshSeconds: 900)

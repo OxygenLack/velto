@@ -275,7 +275,7 @@ final class Monitor: ObservableObject {
     private func schedulePauseEnd() {
         pauseTimer?.invalidate()
         guard let until = config.notificationsPausedUntil, until > Date() else { return }
-        pauseTimer = Timer.scheduledTimer(withTimeInterval: until.timeIntervalSinceNow + 1, repeats: false) { [weak self] _ in
+        pauseTimer = Timer.common(every: until.timeIntervalSinceNow + 1, repeats: false) { [weak self] _ in
             Task { @MainActor in
                 guard let self, !self.config.notificationsPaused() else { return }
                 self.config.notificationsPausedUntil = nil
@@ -416,10 +416,9 @@ final class Monitor: ObservableObject {
     /// and a tick only does work when something is due.
     private func schedule() {
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: Config.schedulerTick, repeats: true) { [weak self] _ in
+        timer = Timer.common(every: Config.schedulerTick, tolerance: 1) { [weak self] _ in
             Task { @MainActor in self?.refreshDue() }
         }
-        timer?.tolerance = 1
     }
 
     /// Creates an Alertmanager silence matching exactly this alert's labels. Checks again on success,

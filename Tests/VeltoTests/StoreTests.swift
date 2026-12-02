@@ -192,6 +192,10 @@ extension VeltoHome {
             let linked = Source(kind: .prometheus, url: "https://prom.example.com", linkURL: "https://grafana.example.com/alerting/list")
             #expect(linked.dashboardURL(for: a)?.absoluteString == "https://grafana.example.com/d/abc?viewPanel=7", "source link host is the base")
             #expect(Source(kind: .grafana, url: "https://g.example.com/grafana").dashboardURL(for: a)?.absoluteString == "https://g.example.com/grafana/d/abc?viewPanel=7", "grafana source url is the base")
+            let subPath = Source(kind: .grafana, url: "https://ops.example.com/grafana", linkURL: "https://ops.example.com/grafana/alerting/list")
+            #expect(subPath.dashboardURL(for: a)?.absoluteString == "https://ops.example.com/grafana/d/abc?viewPanel=7", "grafana sub-path kept with a dashboard link")
+            let subPathLink = Source(kind: .prometheus, url: "https://prom.example.com", linkURL: "https://ops.example.com/grafana/d/xyz/overview?orgId=1")
+            #expect(subPathLink.grafanaBase == "https://ops.example.com/grafana", "dashboard link keeps its path up to the Grafana root")
 
             let grafana = Data(#"[{"labels":{"alertname":"B","squad":"core"},"annotations":{"runbook":"javascript:alert(1)","dashboard_url":"https://d.example.com/x"},"status":{"state":"active"}}]"#.utf8)
             let b = try AlertParser.alertmanagerV2(grafana)[0]

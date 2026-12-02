@@ -149,7 +149,7 @@ When an alert carries them, Velto shows the links people need during an incident
 |---|---|
 | Explore | the alert's `generatorURL` with a PromQL `g0.expr`, when the source has an Explore URL and data source (Alertmanager and Grafana sources) |
 | Runbook | annotation `runbook_url`, `runbook` or `playbook` (http and https links only) |
-| Dashboard | annotation `dashboard_url` or `grafana_url`; otherwise Grafana's `__dashboardUid__` and `__panelId__`, opened on the source's dashboard link host (or a Grafana source's URL) |
+| Dashboard | annotation `dashboard_url` or `grafana_url`; otherwise Grafana's `__dashboardUid__` and `__panelId__`, opened on the Grafana root of the source's dashboard link, sub-path kept (`https://ops.example.com/grafana/alerting/list` gives `https://ops.example.com/grafana`), or on a Grafana source's own URL when the link is empty or on the same host |
 | Owner | label `team`, `owner`, `squad` or `service_owner` |
 | Environment | label `env`, `environment`, `cluster` or `tenant` |
 

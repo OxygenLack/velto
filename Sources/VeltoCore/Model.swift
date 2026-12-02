@@ -525,13 +525,23 @@ public struct Alert: Codable, Hashable, Identifiable, Sendable {
 }
 
 extension Source {
-    /// The Grafana root that `/d/<uid>` links hang off: the dashboard link's host, or a Grafana source's own URL.
+    /// The Grafana root that `/d/<uid>` links hang off: a Grafana source's own URL when the dashboard link is
+    /// empty or on the same host, otherwise the dashboard link up to its first Grafana page segment, so a
+    /// Grafana served under a sub-path (`https://ops.example.com/grafana/alerting/list`) keeps `/grafana`.
     public var grafanaBase: String? {
-        if let link = URL(string: linkURL), let scheme = link.scheme, let host = link.host {
-            return "\(scheme)://\(host)" + (link.port.map { ":\($0)" } ?? "")
-        }
-        return kind == .grafana ? baseURL : nil
+        let own = kind == .grafana ? baseURL : nil
+        guard let link = URLComponents(string: linkURL.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let scheme = link.scheme, let host = link.host, !host.isEmpty else { return own }
+        if let own, URL(string: own)?.host?.lowercased() == host.lowercased() { return own }
+        let segments = link.path.split(separator: "/").map(String.init)
+        let prefix = segments.prefix { !Self.grafanaPages.contains($0.lowercased()) }
+        return "\(scheme)://\(host)" + (link.port.map { ":\($0)" } ?? "") + prefix.map { "/" + $0 }.joined()
     }
+
+    /// First path segments of Grafana pages: everything before one of them is the Grafana root.
+    static let grafanaPages: Set<String> = ["alerting", "d", "d-solo", "dashboard", "dashboards", "explore", "a", "goto",
+                                            "playlists", "connections", "datasources", "plugins", "admin", "org", "profile",
+                                            "public-dashboards", "library-panels", "login"]
 
     public func dashboardURL(for alert: Alert) -> URL? {
         alert.dashboardURL(base: grafanaBase ?? "")

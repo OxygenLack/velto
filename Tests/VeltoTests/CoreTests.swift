@@ -130,6 +130,14 @@ import Testing
         #expect(Format.resets(thursday, now: now, calendar: calendar) == "resets Thu 09:00")
     }
 
+    @Test("Format.until on a non-Gregorian calendar") func untilPersian() {
+        var persian = Calendar(identifier: .persian)
+        persian.timeZone = TimeZone(identifier: "UTC")!
+        let now = Date(timeIntervalSince1970: 1_796_000_000) // 2026-11-30 UTC
+        let end = Date(timeIntervalSince1970: 1_796_904_000) // 2026-12-10 12:00 UTC, 19 Azar 1405
+        #expect(Format.until(end, now: now, calendar: persian) == "10 Dec 12:00", "Gregorian day and month, not 19 Azar")
+    }
+
     @Test("Per-source check intervals") func intervals() throws {
         let fast = Source(name: "a", kind: .thisMac)
         let slow = Source(name: "b", kind: .thisMac, refreshSeconds: 900)

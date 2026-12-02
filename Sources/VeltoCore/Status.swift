@@ -281,8 +281,12 @@ public enum Format {
         if date.timeIntervalSince(now) < 6 * 86400 {
             return "\(days[(calendar.component(.weekday, from: date) - 1) % 7]) \(clock(date, calendar: calendar))"
         }
+        // The month names are Gregorian, so the day and month must be too, whatever the system calendar.
         let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-        let parts = calendar.dateComponents([.day, .month], from: date)
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = calendar.timeZone
+        gregorian.locale = calendar.locale
+        let parts = gregorian.dateComponents([.day, .month], from: date)
         return "\(parts.day ?? 1) \(months[((parts.month ?? 1) - 1) % 12]) \(clock(date, calendar: calendar))"
     }
 

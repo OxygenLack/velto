@@ -312,7 +312,7 @@ private struct OverviewPage: View {
                 VStack(alignment: .leading, spacing: 18) {
                     hero(status)
                     stats(status, now: context.date)
-                    MenuBarCard(monitor: monitor, status: status, showMenu: actions.showMenu)
+                    MenuBarCard(monitor: monitor, status: status, now: context.date, showMenu: actions.showMenu)
                     cards
                 }
                 .frame(maxWidth: 1040, alignment: .leading)
@@ -433,6 +433,7 @@ private struct StatTile: View {
 private struct MenuBarCard: View {
     @ObservedObject var monitor: Monitor
     let status: Status
+    let now: Date
     let showMenu: () -> Void
     @StateObject private var router = MenuRouter()
 
@@ -481,7 +482,7 @@ private struct MenuBarCard: View {
                 // The real panel, minus its utility rows: header and sources are what the preview is for.
                 MenuView(monitor: monitor, router: router,
                          actions: MenuActions(refresh: { monitor.refresh() }, settings: { _ in }, open: { _ in }, quit: {}),
-                         isPreview: true)
+                         isPreview: true, now: now)
                     .padding(MenuPanel<EmptyView>.padding)
                     .background(PanelBackground(cornerRadius: 22, blending: .withinWindow))
                     .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.white.opacity(0.1)))

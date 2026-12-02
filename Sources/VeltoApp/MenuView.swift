@@ -46,42 +46,50 @@ struct MenuView: View {
     /// The overview's live preview: no utility rows, and no keyboard shortcuts that would catch
     /// ⌘Q, ⌘, or ⌘N in the main window.
     var isPreview = false
+    /// The time from a page that already runs its own timeline (the overview), so the preview does not
+    /// run a second one. Nil: the menu keeps its own one-second clock.
+    var now: Date?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     static let width: CGFloat = 320
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            VStack(spacing: 0) {
-                ZStack(alignment: .top) {
-                    page(now: context.date)
-                        .id(router.route)
-                        // Reduced motion keeps the crossfade and drops the slide.
-                        .transition(reduceMotion ? .opacity : .asymmetric(
-                            insertion: .move(edge: router.forward ? .trailing : .leading).combined(with: .opacity),
-                            removal: .move(edge: router.forward ? .leading : .trailing).combined(with: .opacity)))
-                }
-                .clipped()
-                if let notice = monitor.silenceNotice { SilenceBanner(monitor: monitor, notice: notice) }
-                if let until = monitor.config.notificationsPausedUntil, until > context.date {
-                    PausedBanner(until: until) { monitor.pauseNotifications(until: nil) }
-                }
-                if !isPreview {
-                    Divider().padding(.horizontal, 6).padding(.vertical, 6)
-                    footer
-                }
-            }
-            // ⌘N has no row of its own: Add Source… lives in the header's context menu.
-            .background {
-                if !isPreview {
-                    Button("Add Source…") { actions.settings(true) }
-                        .keyboardShortcut("n")
-                        .opacity(0)
-                        .frame(width: 0, height: 0)
-                        .accessibilityHidden(true)
-                }
-            }
+        Group {
+            if let now { content(now: now) }
+            else { TimelineView(.periodic(from: .now, by: 1)) { context in content(now: context.date) } }
         }
         .frame(width: Self.width)
+    }
+
+    private func content(now: Date) -> some View {
+        VStack(spacing: 0) {
+            ZStack(alignment: .top) {
+                page(now: now)
+                    .id(router.route)
+                    // Reduced motion keeps the crossfade and drops the slide.
+                    .transition(reduceMotion ? .opacity : .asymmetric(
+                        insertion: .move(edge: router.forward ? .trailing : .leading).combined(with: .opacity),
+                        removal: .move(edge: router.forward ? .leading : .trailing).combined(with: .opacity)))
+            }
+            .clipped()
+            if let notice = monitor.silenceNotice { SilenceBanner(monitor: monitor, notice: notice) }
+            if let until = monitor.config.notificationsPausedUntil, until > now {
+                PausedBanner(until: until) { monitor.pauseNotifications(until: nil) }
+            }
+            if !isPreview {
+                Divider().padding(.horizontal, 6).padding(.vertical, 6)
+                footer
+            }
+        }
+        // ⌘N has no row of its own: Add Source… lives in the header's context menu.
+        .background {
+            if !isPreview {
+                Button("Add Source…") { actions.settings(true) }
+                    .keyboardShortcut("n")
+                    .opacity(0)
+                    .frame(width: 0, height: 0)
+                    .accessibilityHidden(true)
+            }
+        }
     }
 
     @ViewBuilder private func page(now: Date) -> some View {
@@ -103,7 +111,7 @@ struct MenuView: View {
                         Text("velto").font(.system(size: 19, weight: .semibold))
                         HStack(spacing: 6) {
                             StatusDot(color: Theme.color(for: status))
-                            Text(summary(status, now: now) + newSuffix(now: now)).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
+                            Text(summary(status, now: now) + newSuffix(status, now: now)).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
                     Spacer(minLength: 0)
@@ -193,9 +201,9 @@ struct MenuView: View {
         }
     }
 
-    private func newSuffix(now: Date) -> String {
+    private func newSuffix(_ status: Status, now: Date) -> String {
         let new = monitor.snapshot.firing(now: now).filter { $0.isNew(now: now) }.count
-        let snoozed = Status(snapshot: monitor.snapshot, now: now).snoozed
+        let snoozed = status.snoozed
         return (new == 0 ? "" : " · \(new) new") + (snoozed == 0 ? "" : " · \(snoozed) snoozed")
     }
 
@@ -300,16 +308,19 @@ private struct AllAlertsPage: View {
         VStack(alignment: .leading, spacing: 0) {
             BackHeader(title: status.firing == 0 ? "Alerts" : "\(status.firing) firing", subtitle: status.detail(now: now), back: { router.go(.root) })
             let filter = MenuFilter.decode(filterData)
-            if monitor.snapshot.alerts.count > 1 || filter.isActive {
-                FilterBar(filter: MenuFilter.binding($filterData), environments: AlertFilter.environments(in: monitor.snapshot.alerts))
+            let alerts = monitor.snapshot.alerts
+            let sections = filter.sections(of: monitor.snapshot.sources)
+            if alerts.count > 1 || filter.isActive {
+                FilterBar(filter: MenuFilter.binding($filterData), environments: AlertFilter.environments(in: alerts))
             }
-            if monitor.snapshot.alerts.isEmpty {
+            if alerts.isEmpty {
                 EmptyNote(text: status.offline > 0 ? "No alerts from reachable sources" : "No firing alerts")
-            } else if !monitor.snapshot.alerts.contains(where: filter.matches) {
+            } else if sections.isEmpty {
                 EmptyNote(text: "No alerts match the filter")
             } else {
                 AlertList {
-                    ForEach(monitor.snapshot.sources.filter { $0.alerts.contains(where: filter.matches) }) { source in
+                    ForEach(sections, id: \.source.id) { section in
+                        let source = section.source
                         let config = monitor.config.sources.first { $0.id == source.id }
                         let link = config.flatMap { URL(string: $0.linkURL) }.flatMap { $0.scheme == nil ? nil : $0 }
                         Text(source.name)
@@ -318,7 +329,7 @@ private struct AllAlertsPage: View {
                             .padding(.horizontal, 12)
                             .padding(.top, 8)
                             .padding(.bottom, 2)
-                        AlertRows(monitor: monitor, alerts: source.alerts.filter(filter.matches), sourceID: source.id, config: config, now: now,
+                        AlertRows(monitor: monitor, alerts: section.alerts, sourceID: source.id, config: config, now: now,
                                   dimmed: source.error != nil || source.isPaused, link: link, open: open, expanded: $expanded)
                     }
                 }
@@ -546,7 +557,16 @@ private struct LinkChip: View {
 
 /// The menu's filter, kept in UserDefaults so it survives closing the menu.
 enum MenuFilter {
-    static func decode(_ data: Data) -> AlertFilter { (try? JSONDecoder().decode(AlertFilter.self, from: data)) ?? AlertFilter() }
+    private static let decoder = JSONDecoder()
+    /// The last decode: pages read the filter on every one-second tick, and it rarely changes.
+    private nonisolated(unsafe) static var last: (data: Data, filter: AlertFilter)?
+
+    static func decode(_ data: Data) -> AlertFilter {
+        if let last, last.data == data { return last.filter }
+        let filter = (try? decoder.decode(AlertFilter.self, from: data)) ?? AlertFilter()
+        last = (data, filter)
+        return filter
+    }
 
     static func binding(_ data: Binding<Data>) -> Binding<AlertFilter> {
         Binding(get: { decode(data.wrappedValue) },

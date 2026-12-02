@@ -130,6 +130,17 @@ import Testing
         #expect(Format.resets(thursday, now: now, calendar: calendar) == "resets Thu 09:00")
     }
 
+    @Test("All Alerts sections match the per-source filter") func sections() {
+        let empty = ok(Source(name: "quiet", kind: .thisMac))
+        let snap = snapshot([ok(prod, [critical, warning]), empty, ok(lab, [warning])])
+        for filter in [AlertFilter(), AlertFilter(minimum: .critical), AlertFilter(text: "postgres"), AlertFilter(text: "nothing")] {
+            let before = snap.sources.filter { $0.alerts.contains(where: filter.matches) }.map { ($0.id, $0.alerts.filter(filter.matches)) }
+            let after = filter.sections(of: snap.sources)
+            #expect(after.map(\.source.id) == before.map(\.0) && after.map(\.alerts) == before.map(\.1), "same rows as filtering twice")
+        }
+        #expect(AlertFilter(minimum: .critical).sections(of: snap.sources).map(\.alerts) == [[critical]], "only matching sources and alerts")
+    }
+
     @Test("Per-source check intervals") func intervals() throws {
         let fast = Source(name: "a", kind: .thisMac)
         let slow = Source(name: "b", kind: .thisMac, refreshSeconds: 900)

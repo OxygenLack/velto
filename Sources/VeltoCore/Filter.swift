@@ -29,6 +29,15 @@ public struct AlertFilter: Codable, Equatable, Sendable {
             .contains { $0?.localizedCaseInsensitiveContains(query) == true }
     }
 
+    /// Each source with the alerts that pass, in source order; sources with none are left out. One pass
+    /// for the All Alerts page instead of filtering every source once to pick it and again to list it.
+    public func sections(of sources: [SourceSnapshot]) -> [(source: SourceSnapshot, alerts: [Alert])] {
+        sources.compactMap { source in
+            let shown = source.alerts.filter(matches)
+            return shown.isEmpty ? nil : (source, shown)
+        }
+    }
+
     /// The environments present, for a picker: only offer what would match something.
     public static func environments(in alerts: [Alert]) -> [String] {
         Array(Set(alerts.compactMap(\.environment))).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }

@@ -14,9 +14,9 @@ import Testing
 
     @Test("Alertmanager URLs and silences") func alertmanager() throws {
         let am = Source(kind: .alertmanager, url: "https://am.example.com/", orgID: "team-a")
-        #expect(am.alertsURL()?.absoluteString == "https://am.example.com/api/v2/alerts?active=true&silenced=false&inhibited=false", "alertmanager url")
+        #expect(am.alertsURL()?.absoluteString == "https://am.example.com/api/v2/alerts?active=true&silenced=true&inhibited=true", "alertmanager url")
         let mimirAM = Source(kind: .alertmanager, url: "https://mimir.example.com/alertmanager")
-        #expect(mimirAM.alertsURL()?.absoluteString == "https://mimir.example.com/alertmanager/api/v2/alerts?active=true&silenced=false&inhibited=false", "mimir alertmanager url")
+        #expect(mimirAM.alertsURL()?.absoluteString == "https://mimir.example.com/alertmanager/api/v2/alerts?active=true&silenced=true&inhibited=true", "mimir alertmanager url")
         #expect(am.request(credentials: Credentials())?.value(forHTTPHeaderField: "X-Scope-OrgID") == "team-a", "tenant header for alertmanager")
         #expect(Source(kind: .grafana, url: "https://g.example.com", orgID: "x").request(credentials: Credentials())?.value(forHTTPHeaderField: "X-Scope-OrgID") == nil, "no tenant for grafana")
 

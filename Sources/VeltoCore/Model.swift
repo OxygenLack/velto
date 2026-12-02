@@ -635,6 +635,9 @@ public struct SourceSnapshot: Codable, Identifiable, Equatable, Sendable {
     /// Copied from the source, so readers of the snapshot alone (the CLI, status lines) count the same way.
     public var countInMenuBar: Bool
     public var menuBarMinSeverity: Severity?
+    /// Alerts that fired here and are now silenced or inhibited upstream. Not shown or counted; kept so
+    /// the merge neither records them as resolved nor announces them again when the silence ends.
+    public var suppressedUpstream: [Alert]?
 
     public init(source: Source, alerts: [Alert] = [], error: String? = nil, lastAttempt: Date? = nil, lastSuccess: Date? = nil,
                 resolved: [ResolvedAlert] = [], checks: [Check] = [], count: Int? = nil) {
@@ -659,6 +662,7 @@ public struct SourceSnapshot: Codable, Identifiable, Equatable, Sendable {
         count = c.lenient(Int.self, forKey: .count)
         countInMenuBar = try c.decodeIfPresent(Bool.self, forKey: .countInMenuBar) ?? true
         menuBarMinSeverity = c.lenient(Severity.self, forKey: .menuBarMinSeverity)
+        suppressedUpstream = c.lossy(Alert.self, forKey: .suppressedUpstream)
     }
 
     public var isPaused: Bool { pausedReason != nil }

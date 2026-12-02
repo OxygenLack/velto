@@ -37,7 +37,9 @@ public enum SnapshotMerge {
         next.checks = checked.checks
         next.count = checked.count
         let hasBaseline = previous.lastSuccess != nil
-        let known = Dictionary(previous.alerts.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        // Alerts held while silenced upstream count as known, so one firing again is not new.
+        let earlier = previous.alerts + (previous.suppressedUpstream ?? [])
+        let known = Dictionary(earlier.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var started: [Alert] = []
         next.alerts = fresh.map { alert in
             var alert = alert
@@ -53,7 +55,11 @@ public enum SnapshotMerge {
             return alert
         }
         let firing = Set(fresh.map(\.id))
-        let ended = hasBaseline ? previous.alerts.filter { !firing.contains($0.id) } : []
+        // Silenced or inhibited upstream is not resolved: hold the alert, unannounced, until it fires again or ends.
+        let gone = hasBaseline ? earlier.filter { !firing.contains($0.id) } : []
+        let held = gone.filter { checked.suppressed.contains($0.id) }
+        next.suppressedUpstream = held.isEmpty ? nil : held
+        let ended = gone.filter { !checked.suppressed.contains($0.id) }
         let carried = next.resolved.filter { !firing.contains($0.id) && !ended.map(\.id).contains($0.id) }
         next.resolved = Array((ended.map { ResolvedAlert(alert: $0, resolvedAt: now) } + carried).prefix(resolvedLimit))
         next.error = nil

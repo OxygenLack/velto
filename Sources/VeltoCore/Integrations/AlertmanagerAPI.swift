@@ -31,7 +31,7 @@ struct AlertmanagerAPI: SilenceIntegration {
 
     func endpoint(for source: Source) -> URL? {
         guard source.baseURL != nil else { return nil }
-        return URL(string: alertmanagerBase(for: source) + "/api/v2/alerts?active=true&silenced=false&inhibited=false")
+        return URL(string: alertmanagerBase(for: source) + "/api/v2/alerts?active=true&silenced=true&inhibited=true")
     }
 
     func normalize(_ url: String) -> String {
@@ -40,6 +40,6 @@ struct AlertmanagerAPI: SilenceIntegration {
 
     func fetch(_ source: Source, credentials: Credentials) async throws -> SourceResult {
         let data = try await fetchEndpoint(for: source, credentials: credentials)
-        return SourceResult(alerts: try AlertParser.alertmanagerV2(data))
+        return try AlertParser.alertmanagerV2Result(data)
     }
 }

@@ -307,4 +307,21 @@ extension CoreTests {
         let alerts = Render.alerts(snapshot([unchecked]), style: .init(color: false), now: now)
         #expect(alerts.contains("production  not checked yet") && !alerts.contains("0 firing"), "alerts per-source line")
     }
+
+    @Test("#30: an alert silenced upstream is neither resolved nor new again") func silencedUpstream() throws {
+        let firing = SnapshotMerge.merge(previous: ok(prod, [critical]), result: .success(SourceResult(alerts: [critical])), now: now).source
+        let silenced = SnapshotMerge.merge(previous: firing, result: .success(SourceResult(suppressed: [critical.id])), now: now + 60)
+        #expect(silenced.ended.isEmpty && silenced.source.resolved.isEmpty, "silenced is not resolved")
+        #expect(silenced.source.alerts.isEmpty && silenced.source.attention() == 0, "not shown or counted while silenced")
+        let back = SnapshotMerge.merge(previous: silenced.source, result: .success(SourceResult(alerts: [critical])), now: now + 120)
+        #expect(back.started.isEmpty, "silence ended: not new again")
+        #expect(back.source.alerts.first?.firstSeen == firing.alerts.first?.firstSeen, "keeps its first sighting")
+        let stillSilenced = SnapshotMerge.merge(previous: silenced.source, result: .success(SourceResult(suppressed: [critical.id])), now: now + 120)
+        let ended = SnapshotMerge.merge(previous: stillSilenced.source, result: .success(SourceResult()), now: now + 180)
+        #expect(ended.ended.map(\.id) == [critical.id], "resolved while silenced: resolved once it is gone upstream")
+
+        let data = Data(#"[{"labels":{"alertname":"A"},"fingerprint":"a","status":{"state":"active"}},{"labels":{"alertname":"B"},"fingerprint":"b","status":{"state":"suppressed"}}]"#.utf8)
+        let result = try AlertParser.alertmanagerV2Result(data)
+        #expect(result.alerts.map(\.id) == ["a"] && result.suppressed == ["b"], "suppressed alerts are ids, not alerts")
+    }
 }

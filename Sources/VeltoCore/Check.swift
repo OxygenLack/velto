@@ -169,8 +169,10 @@ public struct SourceResult: Sendable {
     public var checks: [Check]
     /// A total beside the alerts, e.g. a bare number or a paged list. Counted when larger than `alerts`.
     public var count: Int?
-    public init(alerts: [Alert] = [], checks: [Check] = [], count: Int? = nil) {
-        self.alerts = alerts; self.checks = checks; self.count = count
+    /// Ids of alerts silenced or inhibited upstream: still firing there, so a missing one has not resolved.
+    public var suppressed: Set<String>
+    public init(alerts: [Alert] = [], checks: [Check] = [], count: Int? = nil, suppressed: Set<String> = []) {
+        self.alerts = alerts; self.checks = checks; self.count = count; self.suppressed = suppressed
     }
 
     /// The alerts, or the reported count when it is larger.

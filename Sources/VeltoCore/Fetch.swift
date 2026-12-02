@@ -111,10 +111,19 @@ public enum AlertParser {
 
     /// Alertmanager v2 `/api/v2/alerts`: standalone, Mimir's, and Grafana's built-in one, which answers in the same shape.
     public static func alertmanagerV2(_ data: Data) throws -> [Alert] {
+        try alertmanagerV2Result(data).alerts
+    }
+
+    /// The active alerts, plus the ids of the ones silenced or inhibited upstream (state `suppressed`):
+    /// those are not shown, but they have not resolved either.
+    public static func alertmanagerV2Result(_ data: Data) throws -> SourceResult {
         guard let response = try? JSONDecoder().decode([GrafanaAlert].self, from: data) else { throw FetchError.unexpectedResponse }
-        return response.filter { ($0.status?.state ?? "active") == "active" }.map {
-            alert(labels: $0.labels, annotations: $0.annotations ?? [:], activeAt: $0.startsAt, fingerprint: $0.fingerprint, url: $0.generatorURL)
-        }.sorted(by: order)
+        func parsed(_ entry: GrafanaAlert) -> Alert {
+            alert(labels: entry.labels, annotations: entry.annotations ?? [:], activeAt: entry.startsAt, fingerprint: entry.fingerprint, url: entry.generatorURL)
+        }
+        let alerts = response.filter { ($0.status?.state ?? "active") == "active" }.map(parsed).sorted(by: order)
+        let suppressed = Set(response.filter { $0.status?.state == "suppressed" }.map { parsed($0).id })
+        return SourceResult(alerts: alerts, suppressed: suppressed)
     }
 
     /// Worst first, then longest-firing first: the thing that needs attention sits on top.

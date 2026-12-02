@@ -114,6 +114,18 @@ Exits from `docker stop` or Ctrl-C (codes 143 and 130) are ignored, and code 137
 
 If the CLI is missing the source shows `docker not found · install Docker or OrbStack`; if the engine is stopped, `Docker isn't running`.
 
+## Command
+
+A **Command** source counts anything a script can print: a ticket queue, an internal API, a custom check. Velto runs the command in your login shell with every check, with `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin` added to `PATH`, and stops it after 30 seconds. The output can be:
+
+- a bare number, e.g. `12`
+- a JSON array of items: `[{"title": "Disk full", "url": "https://…", "severity": "critical", "status": "open"}]` (`name` works instead of `title`; the rest is optional, and only http and https links open)
+- a JSON object `{"count": 250, "items": [...]}`, for a paged API whose list is capped: the count is used when it is larger than the list
+
+Each item is an alert. A number, or a count above the listed items, adds to the badge like firing alerts. Empty output is an error (`Empty output · is the command logged in?`), not 0: a credential helper that can't reach its server often exits 0 and prints nothing. Only a literal `0` is zero. A non-zero exit shows the first line of stderr, e.g. `tickets.sh: exit 2 · rate limited`, and output Velto can't read shows its first 60 characters. On an error the last good value stays and still counts, like any offline source.
+
+A command source adds no trust beyond a token command: both run a command from your own config as your user. As with token commands, the app asks before it saves a new or changed command from the terminal, and a backup import adds command sources switched off.
+
 ## CI
 
 **GitHub Actions** and **GitLab** sources watch your default branches. For each repository, the newest finished run of each GitHub workflow (or the newest GitLab pipeline) decides: if it failed, that's a critical alert that opens the run, and the next green run resolves it. Cancelled and skipped runs don't count.
@@ -200,7 +212,7 @@ Velto needs two fresh successful polls after startup, sleep, a failed poll, or a
 - **Check interval:** each source's editor has **Check every**: Default (the interval in Settings → General) or its own, from 15 seconds to 1 hour. Check a CI repo or a status page every 15 minutes and a probe every 15 seconds. **Check Now** always checks every source.
 - **Duplicate** a source (editor header or right-click) for another tenant or environment; the stored token is copied too.
 - **Reorder** with Move Up and Move Down in the right-click menu. The order applies to the menu and `velto alerts`.
-- **Backup:** Settings → Backup exports sources as JSON and imports them on another Mac. Tokens and passwords stay in the Keychain and aren't exported; an import skips sources you already have and also accepts a `config.json`. Imported sources with a token command or **Skip TLS verification** are added switched off: check the command or setting in their editor, then turn them on.
+- **Backup:** Settings → Backup exports sources as JSON and imports them on another Mac. Tokens and passwords stay in the Keychain and aren't exported; an import skips sources you already have and also accepts a `config.json`. Imported sources with a token command, a command source's command or **Skip TLS verification** are added switched off: check the command or setting in their editor, then turn them on.
 
 ## Work and home
 
@@ -288,6 +300,7 @@ velto source add prometheus --name Prod --url https://prom.example.com --require
 velto source add mimir --url https://mimir.example.com --org team-a --auth bearer --secret-stdin < token.txt
 velto source add githubactions --token-command 'gh auth token --hostname github.com' --repo owner/repo --repo owner/other@release
 velto source add probes --name Edge --probe http:https://example.com/health --probe tls:example.com
+velto source add command --name Tickets --command '~/bin/tickets.sh'
 velto source edit Prod --query 'count(up == 0) or vector(0)' --query-name 'Targets down' --crit 0
 velto source edit "This Mac" --metric cpu=80/95 --metric thermal=off
 velto source show Prod                        # its settings (--json for all of them)
@@ -296,7 +309,7 @@ velto source secret Prod                      # store a token, password or key (
 velto source disable Prod                     # enable, duplicate, move Prod up|down, remove Prod --yes
 ```
 
-**What the CLI may do.** `velto` talks to the app over a socket, `control.sock` in Velto's folder (`~/Library/Application Support/co.varell.velto`), that only your macOS user can open. Each request carries a token from `control.token` next to it, which the app writes anew at every launch, and the app checks the caller's user id. Anything running as your user can therefore use `velto`, just as it could edit `config.json`. To keep such a program from quietly running commands or redirecting secrets, the app asks before it carries out four kinds of request from the terminal: a new or changed token command, a URL change to another host, scheme or port on a source with a stored secret, storing or deleting a secret (`velto source secret`, `--secret-stdin`), and `velto backup import`. The CLI prints `Confirm in Velto if it asks…` and waits up to 3 minutes. A URL change to another server deletes the source's stored secret, so it is never sent to the new host. The CLI and the app must be the same version.
+**What the CLI may do.** `velto` talks to the app over a socket, `control.sock` in Velto's folder (`~/Library/Application Support/co.varell.velto`), that only your macOS user can open. Each request carries a token from `control.token` next to it, which the app writes anew at every launch, and the app checks the caller's user id. Anything running as your user can therefore use `velto`, just as it could edit `config.json`. To keep such a program from quietly running commands or redirecting secrets, the app asks before it carries out four kinds of request from the terminal: a new or changed token command or command source, a URL change to another host, scheme or port on a source with a stored secret, storing or deleting a secret (`velto source secret`, `--secret-stdin`), and `velto backup import`. The CLI prints `Confirm in Velto if it asks…` and waits up to 3 minutes. A URL change to another server deletes the source's stored secret, so it is never sent to the new host. The CLI and the app must be the same version.
 
 `velto source help` lists every option. For anything without one, edit the JSON: `velto source show Prod --json > prod.json`, change it, then `velto source apply prod.json`.
 

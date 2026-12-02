@@ -21,7 +21,7 @@ extension Source {
         take(\.name); take(\.kind); take(\.url); take(\.orgID); take(\.auth); take(\.username); take(\.tokenCommand)
         take(\.skipTLSVerify); take(\.linkURL); take(\.requires); take(\.queries); take(\.watchTargets); take(\.probes)
         take(\.thisMac); take(\.dockerContext); take(\.repos); take(\.enabled); take(\.notify); take(\.planLimit)
-        take(\.refreshSeconds)
+        take(\.refreshSeconds); take(\.command)
         return merged
     }
 
@@ -76,6 +76,7 @@ extension Source {
         if kind != .probes { s.probes = [] }
         if kind != .thisMac { s.thisMac = ThisMacSettings() }
         if kind != .docker { s.dockerContext = "" }
+        if kind != .command { s.command = "" }
         if kind.group != .ci { s.repos = [] }
         if !kind.isPlan { s.planLimit = PlanUsage.defaultLimit }
         s.refreshSeconds = s.refreshSeconds.map { max(5, $0) }

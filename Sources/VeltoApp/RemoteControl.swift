@@ -119,7 +119,7 @@ final class RemoteControl {
             let source = try source(id)
             switch await Monitor.test(source) {
             case .success(let result):
-                let parts = [Format.count(result.alerts.count, "alert") + " firing"] + (result.checks.isEmpty ? [] : [Format.count(result.checks.count, "check")])
+                let parts = [Format.count(result.total, "alert") + " firing"] + (result.checks.isEmpty ? [] : [Format.count(result.checks.count, "check")])
                 return "\(source.displayName) · connected · " + parts.joined(separator: " · ")
             case .failure(let error):
                 throw ControlError("\(source.displayName) · " + ((error as? LocalizedError)?.errorDescription ?? error.localizedDescription))

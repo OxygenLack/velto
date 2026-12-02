@@ -167,7 +167,14 @@ extension PinnedQuery.Unit {
 public struct SourceResult: Sendable {
     public var alerts: [Alert]
     public var checks: [Check]
-    public init(alerts: [Alert] = [], checks: [Check] = []) { self.alerts = alerts; self.checks = checks }
+    /// A total beside the alerts, e.g. a bare number or a paged list. Counted when larger than `alerts`.
+    public var count: Int?
+    public init(alerts: [Alert] = [], checks: [Check] = [], count: Int? = nil) {
+        self.alerts = alerts; self.checks = checks; self.count = count
+    }
+
+    /// The alerts, or the reported count when it is larger.
+    public var total: Int { max(alerts.count, count ?? 0) }
 }
 
 /// Instant-query responses: `vector` and `scalar`.

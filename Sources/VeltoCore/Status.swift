@@ -44,7 +44,7 @@ public struct Status: Equatable, Sendable {
         let alerts = sources.flatMap { $0.firing(now: now) }
         let breaches = sources.flatMap(\.breaches)
         let active = sources.filter { !$0.isPaused }
-        firing = alerts.count + breaches.count
+        firing = alerts.count + sources.map(\.unlisted).reduce(0, +) + breaches.count
         snoozed = active.flatMap(\.alerts).count - alerts.count
         unknownChecks = active.flatMap(\.checks).filter { $0.state == .unknown }.count
         paused = sources.count - active.count

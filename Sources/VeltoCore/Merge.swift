@@ -35,6 +35,7 @@ public enum SnapshotMerge {
         }
         let fresh = checked.alerts.prefix(alertLimit).map(trimmed)
         next.checks = checked.checks
+        next.count = checked.count
         let hasBaseline = previous.lastSuccess != nil
         let known = Dictionary(previous.alerts.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var started: [Alert] = []

@@ -262,14 +262,16 @@ private struct SourcePage: View {
                     FilterBar(filter: MenuFilter.binding($filterData), environments: AlertFilter.environments(in: source.alerts))
                 }
                 if source.alerts.isEmpty && resolved.isEmpty && source.checks.isEmpty {
-                    EmptyNote(text: source.lastAttempt == nil ? "Checking…" : source.error == nil ? "No firing alerts" : "No cached alerts")
+                    EmptyNote(text: source.lastAttempt == nil ? "Checking…" : source.unlisted > 0 ? Format.count(source.unlisted, "item")
+                              : source.error == nil ? "No firing alerts" : "No cached alerts")
                 } else {
                     AlertList {
-                        if shown.isEmpty && !source.kind.checksOnly {
+                        if shown.isEmpty && !source.kind.checksOnly && source.unlisted == 0 {
                             EmptyNote(text: !source.alerts.isEmpty ? "No alerts match the filter" : source.error == nil ? "No firing alerts" : "No cached alerts")
                         }
                         AlertRows(monitor: monitor, alerts: shown, sourceID: source.id, config: config, now: now, dimmed: source.error != nil || source.isPaused,
                                   link: link, open: open, expanded: $expanded)
+                        if source.unlisted > 0 { EmptyNote(text: "\(source.unlisted) more not listed") }
                         if !source.checks.isEmpty {
                             if !source.kind.checksOnly { SectionTitle(text: "Checks") }
                             ForEach(source.checks) { item in CheckRow(check: item, now: now).opacity(source.error != nil || source.isPaused ? 0.55 : 1) }

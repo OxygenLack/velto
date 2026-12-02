@@ -64,17 +64,17 @@ Command errors surface as source errors, e.g. `tickets.sh: exit 2 · rate limite
 Dependencies: None
 
 **Tasks**:
-- [ ] Add `SourceKind.command`, `Source.command` (decodeIfPresent), `needsURL = false`, no auth methods
-- [ ] Add `SourceResult.count: Int?` and thread it through `SourceSnapshot` and `Status` badge count
-- [ ] Create `Integrations/Command.swift`: run via `Shell.run([command], loginShell: true, timeout: 30)` with PATH prefix `~/.local/bin:/opt/homebrew/bin:/usr/local/bin`
-- [ ] Pure `Command.parse`: bare integer, JSON array (`title|name, url, severity, status`), `{count, items}`; empty stdout throws; literal `0` is zero
-- [ ] Keep last good value on error; error text uses first stderr line or first 60 output characters
-- [ ] Editor: command field plus Test Connection; CLI: `velto source add command --command '...'`; note in USAGE.md that a command source adds no trust boundary beyond token commands
-- [ ] Tests: `echo 3`, array, count-over-items, empty output error, `echo 0`, non-zero exit
+- [x] Add `SourceKind.command`, `Source.command` (decodeIfPresent), `needsURL = false`, no auth methods
+- [x] Add `SourceResult.count: Int?` and thread it through `SourceSnapshot` and `Status` badge count
+- [x] Create `Integrations/Command.swift`: run via `Shell.run([command], loginShell: true, timeout: 30)` with PATH prefix `~/.local/bin:/opt/homebrew/bin:/usr/local/bin`
+- [x] Pure `Command.parse`: bare integer, JSON array (`title|name, url, severity, status`), `{count, items}`; empty stdout throws; literal `0` is zero
+- [x] Keep last good value on error; error text uses first stderr line or first 60 output characters
+- [x] Editor: command field plus Test Connection; CLI: `velto source add command --command '...'`; note in USAGE.md that a command source adds no trust boundary beyond token commands
+- [x] Tests: `echo 3`, array, count-over-items, empty output error, `echo 0`, non-zero exit
 
 **Automated Verification**:
-- [ ] `swift build` passes
-- [ ] `swift test` passes
+- [x] `swift build` passes
+- [x] `swift test` passes
 
 **Manual Verification**:
 - [ ] A command source printing a number appears in the menu and counts in the badge
@@ -145,6 +145,11 @@ Dependencies: Phases 1 to 4
 ## Implementation Notes
 
 During implementation, document user feedback, problems, and decisions here.
+
+- Phase 1: a count above the listed items is `SourceSnapshot.unlisted`; it adds to `attention` and `Status.firing` and is zero while paused. The menu shows "N items" or "N more not listed" for it.
+- Phase 1: errors are mapped in `Command.result` (pure) rather than `Shell.run`, so the message names the script (`tickets.sh: exit 2 · rate limited`) and not the PATH prefix. Item links other than http(s) are dropped.
+- Phase 1: a command source gets the same guards as a token command: `Control.needsConfirmation` asks before a new or changed command is saved from the terminal, and `Backup.needsReview` imports it switched off.
+- No issue is closed by Phase 1 alone; #1 covers features 1 to 9.
 
 ## References
 

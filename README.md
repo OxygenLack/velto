@@ -39,7 +39,7 @@ See how many alerts are firing across your sources, from Prometheus, Grafana, Lo
 
 **Keep status in your workflow.** Run `velto alerts` in your terminal or add a status line to Starship, xbar or SwiftBar. They read Velto’s local cache without polling your servers. Use `velto` to manage sources, snoozes, silences, and settings. Add a GitHub Actions or GitLab source to hear when your default branch breaks.
 
-**Watch your own metrics.** Pin a PromQL query to a Prometheus or Grafana Mimir source and set thresholds for the values you care about. Add direct probes for services outside your monitoring stack. Add **This Mac** to keep an eye on CPU, memory pressure, disk, heat and battery. Add **Docker** to hear when a container turns unhealthy or crashes.
+**Watch your own metrics.** Pin a PromQL query to a Prometheus or Grafana Mimir source and set thresholds for the values you care about. Add direct probes for services outside your monitoring stack. Add **This Mac** to keep an eye on CPU, memory pressure, disk, heat and battery. Add **Docker** to hear when a container turns unhealthy or crashes. Add a **Command** source to count anything a script prints, such as a ticket queue.
 
 ![Velto Sources showing two firing alerts on Production (Prometheus) and one on Homelab (Grafana Mimir)](Branding/README/screen-sources.png)
 

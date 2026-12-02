@@ -351,6 +351,7 @@ func sourceShow() {
     if let requires = source.requires { rows.append(("only when", requires.pausedReason)) }
     rows.append(("notify", source.notify.label))
     if !source.dockerContext.isEmpty { rows.append(("context", source.dockerContext)) }
+    if !source.command.isEmpty { rows.append(("command", source.command)) }
     for repo in source.repos { rows.append(("repo", repo)) }
     if source.watchTargets { rows.append(("targets", "watched")) }
     for query in source.queries {
@@ -427,6 +428,7 @@ func applySourceOptions(_ source: inout Source) {
         source.notify = level
     }
     if let context = option("--context") { source.dockerContext = context }
+    if let command = option("--command") { source.command = command }
     for repo in options("--repo") where !source.repos.contains(repo) { source.repos.append(repo) }
     for repo in options("--remove-repo") { source.repos.removeAll { $0.caseInsensitiveCompare(repo) == .orderedSame } }
     if let value = option("--watch-targets") { source.watchTargets = onOff(value, "--watch-targets") }
@@ -655,6 +657,7 @@ Options:
   --secret-stdin                         also store a secret read from stdin
   --skip-tls on|off  --requires vpn|HOST|none  --interval default|15s|5m|1h  --notify all|critical|off
   --context NAME                         Docker context
+  --command CMD                          what a command source runs: prints a number or JSON items
   --repo OWNER/REPO[@BRANCH]  --remove-repo OWNER/REPO       CI sources
   --probe TYPE:TARGET  --remove-probe TARGET                  http, tcp, tls, dns, ping or ssh
   --query PROMQL [--query-name NAME] [--unit percent|bytes|seconds|days] [--below] [--warn N] [--crit N]

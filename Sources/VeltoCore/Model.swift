@@ -2,7 +2,7 @@ import Foundation
 
 public enum SourceKind: String, Codable, CaseIterable, Sendable {
     // New kinds go at the end: the raw values are what config.json stores.
-    case prometheus, mimir, grafana, alertmanager, probes, thisMac, statuspage, uptimeKuma, gatus, healthchecks, pagerduty, docker, githubActions, gitlab, loki, chatGPTPlan, claudePlan
+    case prometheus, mimir, grafana, alertmanager, probes, thisMac, statuspage, uptimeKuma, gatus, healthchecks, pagerduty, docker, githubActions, gitlab, loki, chatGPTPlan, claudePlan, command
 
     /// AI subscription limits: one warn/crit setting for every window.
     public var isPlan: Bool { self == .chatGPTPlan || self == .claudePlan }
@@ -59,6 +59,8 @@ public struct Source: Codable, Identifiable, Hashable, Sendable {
     public var planLimit: MetricSetting
     /// How often this source is checked, in seconds. Nil uses the interval in Settings.
     public var refreshSeconds: Int?
+    /// Shell command a `.command` source runs; its output is a count or a list of items.
+    public var command: String
 
     public init(id: UUID = UUID(), name: String = "", kind: SourceKind = .prometheus, url: String = "",
                 orgID: String = "", auth: AuthMethod = .none, username: String = "", tokenCommand: String = "",
@@ -66,7 +68,7 @@ public struct Source: Codable, Identifiable, Hashable, Sendable {
                 queries: [PinnedQuery] = [], watchTargets: Bool = false, probes: [Probe] = [],
                 thisMac: ThisMacSettings = ThisMacSettings(), dockerContext: String = "",
                 repos: [String] = [], enabled: Bool = true, notify: NotifyLevel = .all,
-                planLimit: MetricSetting = PlanUsage.defaultLimit, refreshSeconds: Int? = nil) {
+                planLimit: MetricSetting = PlanUsage.defaultLimit, refreshSeconds: Int? = nil, command: String = "") {
         self.id = id; self.name = name; self.kind = kind; self.url = url; self.orgID = orgID; self.auth = auth
         self.username = username; self.tokenCommand = tokenCommand; self.skipTLSVerify = skipTLSVerify; self.linkURL = linkURL
         self.requires = requires
@@ -80,6 +82,7 @@ public struct Source: Codable, Identifiable, Hashable, Sendable {
         self.notify = notify
         self.planLimit = planLimit
         self.refreshSeconds = refreshSeconds
+        self.command = command
     }
 
     // Every field but id is optional on disk, so a hand-edited or older config still loads.
@@ -108,6 +111,7 @@ public struct Source: Codable, Identifiable, Hashable, Sendable {
         notify = c.lenient(NotifyLevel.self, forKey: .notify) ?? .all
         planLimit = c.lenient(MetricSetting.self, forKey: .planLimit) ?? PlanUsage.defaultLimit
         refreshSeconds = try c.decodeIfPresent(Int.self, forKey: .refreshSeconds).map { max(5, $0) }
+        command = try c.decodeIfPresent(String.self, forKey: .command) ?? ""
     }
 
     public var displayName: String { name.isEmpty ? (URL(string: url)?.host ?? (kind.needsURL ? "Untitled" : kind.label)) : name }
@@ -499,12 +503,14 @@ public struct SourceSnapshot: Codable, Identifiable, Equatable, Sendable {
     public var pausedReason: String?
     /// Pinned queries, target health, probes. On a failed check these stay cached, like alerts.
     public var checks: [Check]
+    /// A total the source reported beside its items, e.g. a paged ticket count. Kept on a failed check.
+    public var count: Int?
 
     public init(source: Source, alerts: [Alert] = [], error: String? = nil, lastAttempt: Date? = nil, lastSuccess: Date? = nil,
-                resolved: [ResolvedAlert] = [], checks: [Check] = []) {
+                resolved: [ResolvedAlert] = [], checks: [Check] = [], count: Int? = nil) {
         id = source.id; name = source.displayName; kind = source.kind
         self.alerts = alerts; self.error = error; self.lastAttempt = lastAttempt; self.lastSuccess = lastSuccess
-        self.resolved = resolved; self.checks = checks
+        self.resolved = resolved; self.checks = checks; self.count = count
     }
 
     public init(from decoder: Decoder) throws {
@@ -519,6 +525,7 @@ public struct SourceSnapshot: Codable, Identifiable, Equatable, Sendable {
         resolved = c.lossy(ResolvedAlert.self, forKey: .resolved) ?? []
         pausedReason = try c.decodeIfPresent(String.self, forKey: .pausedReason)
         checks = c.lossy(Check.self, forKey: .checks) ?? []
+        count = c.lenient(Int.self, forKey: .count)
     }
 
     public var isPaused: Bool { pausedReason != nil }
@@ -532,8 +539,11 @@ public struct SourceSnapshot: Codable, Identifiable, Equatable, Sendable {
     /// Checks in warn or crit. They count toward "firing" next to alerts.
     public var breaches: [Check] { isPaused ? [] : checks.filter(\.state.isBreach) }
 
-    /// What the source's badge shows: unsnoozed alerts plus breached checks.
-    public func attention(now: Date = Date()) -> Int { firing(now: now).count + breaches.count }
+    /// Items the reported count has beyond the listed alerts. They count like firing alerts; nothing while paused.
+    public var unlisted: Int { isPaused ? 0 : max(0, (count ?? 0) - alerts.count) }
+
+    /// What the source's badge shows: unsnoozed alerts, unlisted items and breached checks.
+    public func attention(now: Date = Date()) -> Int { firing(now: now).count + unlisted + breaches.count }
 
     /// The worst of firing alerts and breached checks.
     public func worst(now: Date = Date()) -> Severity {

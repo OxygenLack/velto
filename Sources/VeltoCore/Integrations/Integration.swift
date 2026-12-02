@@ -119,6 +119,7 @@ extension SourceKind {
         case .loki: Loki()
         case .chatGPTPlan: ChatGPTPlan()
         case .claudePlan: ClaudePlan()
+        case .command: Command()
         }
     }
 

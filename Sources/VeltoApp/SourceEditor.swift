@@ -137,6 +137,14 @@ struct SourceEditor: View {
                 }
             }
 
+            if source.kind == .command {
+                GlassSection(title: "Command", footer: "Runs in your login shell with every check, for up to 30 seconds. Print a number, a JSON array of items (title, url, severity, status) or {\"count\": N, \"items\": [...]}. Empty output is an error.") {
+                    GlassRow(label: "Command") {
+                        TextField("", text: $source.command, prompt: Text("~/bin/tickets.sh")).glassField().frame(width: 360)
+                    }
+                }
+            }
+
             if source.kind.group == .ci {
                 RepoListEditor(source: $source, openChecklist: suggestedCI)
             }
@@ -373,7 +381,7 @@ struct SourceEditor: View {
             let result = await Monitor.test(source)
             testing = false
             switch result {
-            case .success(let result): testResult = .success(result.alerts.count + result.checks.filter(\.state.isBreach).count)
+            case .success(let result): testResult = .success(result.total + result.checks.filter(\.state.isBreach).count)
             case .failure(let error): testResult = .failure((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
             }
         }

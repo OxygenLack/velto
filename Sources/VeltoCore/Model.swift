@@ -300,8 +300,9 @@ extension Config {
     public func interval(for source: Source) -> Int { source.refreshSeconds ?? refreshSeconds }
 
     /// Due when never checked, or when its interval has passed. Half a scheduler tick early counts, so a
-    /// 30 s source checked by a 5 s tick runs every 30 s, not every 35.
-    public func isDue(_ source: Source, lastChecked: Date?, now: Date) -> Bool {
+    /// 30 s source checked by a 5 s tick runs every 30 s, not every 35. Never due before a rate limit ends.
+    public func isDue(_ source: Source, lastChecked: Date?, now: Date, rateLimitedUntil: Date? = nil) -> Bool {
+        if let rateLimitedUntil, now < rateLimitedUntil { return false }
         guard let lastChecked else { return true }
         return now.timeIntervalSince(lastChecked) >= TimeInterval(interval(for: source)) - Config.schedulerTick / 2
     }

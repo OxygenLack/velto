@@ -54,6 +54,8 @@ final class Monitor: ObservableObject {
     /// When each source's last check started. Not `lastAttempt`: a paused source never gets one, and
     /// would otherwise be retried on every tick.
     private var lastPolled: [UUID: Date] = [:]
+    /// Sources a server rate-limited, and until when: the scheduler skips them until then.
+    private var rateLimitedUntil: [UUID: Date] = [:]
     private var eventBaselines: [UUID: Date] = [:]
     private var eventGeneration = UUID()
 
@@ -104,7 +106,9 @@ final class Monitor: ObservableObject {
     private func refreshDue() {
         guard !isRefreshing else { return }
         let now = Date()
-        check(config.sources.filter { $0.isActive && config.isDue($0, lastChecked: lastPolled[$0.id], now: now) })
+        check(config.sources.filter {
+            $0.isActive && config.isDue($0, lastChecked: lastPolled[$0.id], now: now, rateLimitedUntil: rateLimitedUntil[$0.id])
+        })
     }
 
     private func check(_ sources: [Source]) {
@@ -131,6 +135,10 @@ final class Monitor: ObservableObject {
                 var results: [UUID: CheckRound.Outcome] = [:]
                 for await (id, result) in group { results[id] = result }
                 return results
+            }
+            for (id, outcome) in results {
+                if case .checked(.failure(FetchError.rateLimited(let until))) = outcome { rateLimitedUntil[id] = until }
+                else { rateLimitedUntil[id] = nil }
             }
             apply(results, polled: sources, started: started, generation: generation, at: Date())
             isRefreshing = false

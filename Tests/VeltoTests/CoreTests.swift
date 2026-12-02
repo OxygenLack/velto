@@ -130,6 +130,29 @@ import Testing
         #expect(Format.resets(thursday, now: now, calendar: calendar) == "resets Thu 09:00")
     }
 
+    @Test("A rate-limited source waits for the reset (#108)") func rateLimit() throws {
+        let source = Source(name: "ci", kind: .githubActions, url: "https://api.github.com", repos: ["o/r"])
+        let config = Config(refreshSeconds: 30, sources: [source])
+        let url = URL(string: "https://api.github.com/repos/o/r")!
+        func answer(_ status: Int, _ headers: [String: String]) -> HTTPURLResponse {
+            HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: headers)!
+        }
+        let error = try #require(FetchError.rateLimit(answer(429, ["Retry-After": "120"]), now: now))
+        guard case .rateLimited(let until) = error else { Issue.record("429 is a rate limit: \(error)"); return }
+        #expect(until == now.addingTimeInterval(120), "Retry-After in seconds")
+        #expect(!config.isDue(source, lastChecked: now, now: now.addingTimeInterval(60), rateLimitedUntil: until), "not due inside the limit")
+        #expect(config.isDue(source, lastChecked: now, now: now.addingTimeInterval(121), rateLimitedUntil: until), "due after it")
+        #expect(error.errorDescription?.hasPrefix("Rate limited until ") == true, "says rate limited, not 'check access': \(error.errorDescription ?? "")")
+
+        let reset = now.addingTimeInterval(900)
+        #expect(FetchError.rateLimit(answer(403, ["X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "\(Int(reset.timeIntervalSince1970))"]), now: now)
+                == .rateLimited(until: reset), "GitHub's 403 with the limit used up waits for x-ratelimit-reset")
+        #expect(FetchError.rateLimit(answer(403, ["X-RateLimit-Remaining": "12"]), now: now) == nil, "a plain 403 stays an access error")
+        #expect(FetchError.rateLimit(answer(429, ["Retry-After": "86400"]), now: now) == .rateLimited(until: now.addingTimeInterval(3600)), "capped at an hour")
+        #expect(FetchError.rateLimit(answer(429, [:]), now: now) == .rateLimited(until: now.addingTimeInterval(60)), "no header: a minute")
+        #expect(FetchError.rateLimit(answer(200, ["X-RateLimit-Remaining": "0"]), now: now) == nil, "a good answer is never a limit")
+    }
+
     @Test("Per-source check intervals") func intervals() throws {
         let fast = Source(name: "a", kind: .thisMac)
         let slow = Source(name: "b", kind: .thisMac, refreshSeconds: 900)

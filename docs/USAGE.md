@@ -136,7 +136,7 @@ Setup takes a click when the CLI is signed in: with `gh` logged in, **Add Source
 
 - **Repositories:** paste a repo URL, a clone URL, a link to a workflow or pipeline page, or type `owner/repo` (`group/sub/project` on GitLab). Add `@branch` to watch a branch other than the default. **Add from Your Repositories** lists your 30 most recently active ones.
 - **Tokens:** GitHub needs a token, either the `gh` suggestion or a fine-grained token with **Actions: Read-only** and **Metadata: Read-only** on the watched repos. GitLab takes an API key, bearer token or token command with the `read_api` scope.
-- **Rate limits:** after the first check, Velto makes one request per repository per check. Ten repositories at the default 30 seconds is 1,200 requests an hour, inside GitHub's 5,000.
+- **Rate limits:** after the first check, Velto makes one request per repository per check. Ten repositories at the default 30 seconds is 1,200 requests an hour, inside GitHub's 5,000. When a server answers 429, or 403 with the limit used up, the source shows `Rate limited until 14:05` and is not checked again before that time (Retry-After or x-ratelimit-reset, at most an hour).
 - **Self-hosted:** for GitHub Enterprise set the URL to `https://<host>/api/v3`; for self-hosted GitLab use its address.
 
 A repository that can't be read (renamed, no access) shows as an unknown check with the reason; the other repositories keep working.

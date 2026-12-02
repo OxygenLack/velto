@@ -21,6 +21,8 @@ public enum FetchError: LocalizedError, Equatable {
     case notInstalled(String)
     /// A local tool or service answered but can't be used right now, e.g. "Docker isn't running".
     case unavailable(String)
+    /// A 429, or a 403 that says the rate limit is used up. The source is not checked again before `until`.
+    case rateLimited(until: Date)
 
     /// Short, human and free of secrets: these end up in the menu, the CLI and the snapshot file.
     public var errorDescription: String? {
@@ -35,7 +37,37 @@ public enum FetchError: LocalizedError, Equatable {
         case .credentials(let message): message
         case .notInstalled(let message): message
         case .unavailable(let message): message
+        case .rateLimited(let until): "Rate limited until \(Format.clock(until))"
         }
+    }
+
+    /// The longest a rate limit holds a source back, whatever the server says.
+    public static let rateLimitCap: TimeInterval = 3600
+
+    /// `rateLimited` for a 429, or a 403 with `x-ratelimit-remaining: 0` or a `Retry-After`; nil otherwise.
+    /// The wait comes from Retry-After (seconds or an HTTP date), then x-ratelimit-reset (epoch seconds),
+    /// else one minute, and is capped at an hour.
+    public static func rateLimit(_ response: HTTPURLResponse, now: Date = Date()) -> FetchError? {
+        let retryAfter = response.value(forHTTPHeaderField: "Retry-After")?.trimmingCharacters(in: .whitespaces)
+        let exhausted = response.value(forHTTPHeaderField: "x-ratelimit-remaining")?.trimmingCharacters(in: .whitespaces) == "0"
+        guard response.statusCode == 429 || (response.statusCode == 403 && (exhausted || retryAfter != nil)) else { return nil }
+        var until = now.addingTimeInterval(60)
+        if let retryAfter, let seconds = TimeInterval(retryAfter) {
+            until = now.addingTimeInterval(seconds)
+        } else if let retryAfter, let date = httpDate(retryAfter) {
+            until = date
+        } else if let reset = response.value(forHTTPHeaderField: "x-ratelimit-reset").flatMap({ TimeInterval($0.trimmingCharacters(in: .whitespaces)) }) {
+            until = Date(timeIntervalSince1970: reset)
+        }
+        return .rateLimited(until: min(max(until, now), now.addingTimeInterval(rateLimitCap)))
+    }
+
+    private static func httpDate(_ text: String) -> Date? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "GMT")
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        return formatter.date(from: text)
     }
 }
 
@@ -174,13 +206,20 @@ public enum Fetcher {
 
     /// Sends one request to a source and returns the body of a 2xx answer; anything else is a `FetchError`.
     public static func send(_ request: URLRequest, for source: Source) async throws -> Data {
-        let (data, status) = try await exchange(request, for: source)
-        guard (200..<300).contains(status) else { throw FetchError.http(status) }
+        let (data, response) = try await answer(request, for: source)
+        if let limited = FetchError.rateLimit(response) { throw limited }
+        guard (200..<300).contains(response.statusCode) else { throw FetchError.http(response.statusCode) }
         return data
     }
 
     /// Body and status of any answer, so callers can read an error body. Transport failures throw.
     public static func exchange(_ request: URLRequest, for source: Source) async throws -> (Data, Int) {
+        let (data, response) = try await answer(request, for: source)
+        return (data, response.statusCode)
+    }
+
+    /// Body and response with its headers, of any answer.
+    static func answer(_ request: URLRequest, for source: Source) async throws -> (Data, HTTPURLResponse) {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 10
         configuration.timeoutIntervalForResource = 20
@@ -196,7 +235,7 @@ public enum Fetcher {
         }
         catch let error as URLError { throw FetchError.transport(message(for: error)) }
         guard let http = response as? HTTPURLResponse else { throw FetchError.unexpectedResponse }
-        return (data, http.statusCode)
+        return (data, http)
     }
 
     /// The most a source may answer with. A real alert list is far smaller; past this a broken or hostile

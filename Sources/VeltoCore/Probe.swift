@@ -274,27 +274,33 @@ public enum ProbeRunner {
 
 extension ProbeRunner {
     /// Three ICMP echo requests, 200 ms apart, each waiting up to 1 s. Uses an unprivileged ICMP datagram
-    /// socket, so it needs no root. Resolving the name gives up after `resolveTimeout`.
+    /// socket, so it needs no root. Resolving the name gives up after `resolveTimeout`. A name with
+    /// IPv6 and IPv4 addresses that gets no reply on the first one is tried on the other family too.
     static func ping(_ probe: Probe, count: Int = 3, resolveTimeout: TimeInterval = 3,
                      resolve: @escaping @Sendable (String) -> [Pinger.Address] = Pinger.resolve) async -> Check {
         let host = NetworkCondition.hostName(probe.target)
         guard !host.isEmpty else { return probe.check(.unknown, "invalid target", message: "Use a host name or address, e.g. 192.168.1.1") }
-        guard let address = await race(timeout: resolveTimeout, fallback: [], { resolve(host) }).first else {
-            return probe.check(.crit, "no answer", message: "\(host) did not resolve")
+        let addresses = await race(timeout: resolveTimeout, fallback: [], { resolve(host) })
+        guard !addresses.isEmpty else { return probe.check(.crit, "no answer", message: "\(host) did not resolve") }
+        func named(_ text: String) -> String { text == host ? host : "\(host) (\(text))" }
+        var silent: [String] = []
+        var failure: String?
+        for address in Pinger.candidates(addresses) {
+            let result: Result<[Double], PingError> = await withCheckedContinuation { continuation in
+                DispatchQueue.global(qos: .utility).async { continuation.resume(returning: Pinger.run(address, count: count)) }
+            }
+            switch result {
+            case .failure(.socket(let reason)): failure = failure ?? reason
+            case .success(let times) where times.isEmpty: silent.append(address.text)
+            case .success(let times):
+                let loss = Int((Double(count - times.count) / Double(count) * 100).rounded())
+                let average = times.reduce(0, +) / Double(times.count)
+                return probe.check(Probe.pingState(sent: count, received: times.count), "\(Int(average.rounded())) ms · \(loss)% loss", value: average,
+                                   message: loss > 0 ? "\(count - times.count) of \(count) lost from \(named(address.text))" : nil)
+            }
         }
-        let result: Result<[Double], PingError> = await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async { continuation.resume(returning: Pinger.run(address, count: count)) }
-        }
-        switch result {
-        case .failure(.socket(let reason)): return probe.check(.unknown, "error", message: reason)
-        case .success(let times):
-            let loss = Int((Double(count - times.count) / Double(count) * 100).rounded())
-            let state = Probe.pingState(sent: count, received: times.count)
-            guard !times.isEmpty else { return probe.check(state, "100% loss", message: "No reply from \(host)") }
-            let average = times.reduce(0, +) / Double(times.count)
-            return probe.check(state, "\(Int(average.rounded())) ms · \(loss)% loss", value: average,
-                               message: loss > 0 ? "\(count - times.count) of \(count) lost" : nil)
-        }
+        if silent.isEmpty, let failure { return probe.check(.unknown, "error", message: failure) }
+        return probe.check(Probe.pingState(sent: count, received: 0), "100% loss", message: "No reply from \(named(silent.joined(separator: ", ")))")
     }
 
     /// Connects and reads the server's identification line, which every SSH server sends first.
@@ -348,6 +354,24 @@ enum Pinger {
         var family: Int32
         var storage = sockaddr_storage()
         var length: socklen_t
+
+        /// The numeric form, e.g. "2001:db8::1", for messages.
+        var text: String {
+            var buffer = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            let status = withUnsafePointer(to: storage) { pointer in
+                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    getnameinfo($0, length, &buffer, socklen_t(buffer.count), nil, 0, NI_NUMERICHOST)
+                }
+            }
+            return status == 0 ? String(cString: buffer) : "?"
+        }
+    }
+
+    /// The addresses to ping, in order: getaddrinfo's first, then the first of the other family, so a
+    /// dual-stack host that drops ICMP on one family is still reached on the other.
+    static func candidates(_ addresses: [Address]) -> [Address] {
+        guard let first = addresses.first else { return [] }
+        return [first] + (addresses.first { $0.family != first.family }.map { [$0] } ?? [])
     }
 
     /// Every address of `host` in getaddrinfo's order; empty when it does not resolve. Blocks.

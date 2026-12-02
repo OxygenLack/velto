@@ -92,4 +92,14 @@ extension ProbeTests {
         #expect(check.state == .crit && check.display == "no answer" && check.message == "nas.example.lan did not resolve")
         #expect(Date().timeIntervalSince(start) < 5, "bounded by the resolve timeout, not the resolver")
     }
+
+    @Test("Ping tries the other address family (#109)") func pingCandidates() {
+        let v6 = Pinger.Address(family: AF_INET6, length: socklen_t(MemoryLayout<sockaddr_in6>.size))
+        let v4 = Pinger.Address(family: AF_INET, length: socklen_t(MemoryLayout<sockaddr_in>.size))
+        #expect(Pinger.candidates([v6, v6, v4, v4]).map(\.family) == [AF_INET6, AF_INET], "one per family, v6 first")
+        #expect(Pinger.candidates([v4, v6]).map(\.family) == [AF_INET, AF_INET6], "getaddrinfo order kept")
+        #expect(Pinger.candidates([v4, v4]).map(\.family) == [AF_INET], "single family")
+        #expect(Pinger.candidates([]).isEmpty)
+        #expect(Pinger.resolve("127.0.0.1").first?.text == "127.0.0.1", "pinged address is shown")
+    }
 }

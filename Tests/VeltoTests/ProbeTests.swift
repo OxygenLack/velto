@@ -85,4 +85,21 @@ extension ProbeTests {
         #expect(Probe.hostAndPort("https://h:8443", defaultPort: nil)?.port == 8443)
         #expect(Probe.hostAndPort("https://h", defaultPort: nil)?.port == 443)
     }
+
+    @Test("CPU baseline is per source and at least one window long (#101)") func cpuSamplerPerSource() async throws {
+        final class Ticks: @unchecked Sendable {
+            let lock = NSLock()
+            var values: [[UInt32]] = [[0, 0, 0, 0], [10, 0, 10, 0], [10, 0, 10, 0], [20, 0, 10, 0], [20, 0, 30, 0], [20, 0, 30, 0], [25, 0, 35, 0]]
+            func next() -> [UInt32]? { lock.lock(); defer { lock.unlock() }; return values.isEmpty ? nil : values.removeFirst() }
+        }
+        let ticks = Ticks()
+        let sampler = CPUSampler(window: 0.05) { ticks.next() }
+        let a = UUID(), b = UUID()
+        #expect(await sampler.percent(for: a) == 50, "first call samples one window")
+        #expect(await sampler.percent(for: b) == 100, "a second source samples its own window")
+        try await Task.sleep(nanoseconds: 100_000_000)
+        let since = try #require(await sampler.percent(for: a))
+        #expect(abs(since - 100.0 / 3) < 0.001, "source a measures from its own previous sample, not b's: \(since)")
+        #expect(await sampler.percent(for: a) == 50, "a call right after the previous one samples again instead of returning no data")
+    }
 }

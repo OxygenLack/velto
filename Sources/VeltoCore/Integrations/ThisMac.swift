@@ -21,7 +21,7 @@ public struct ThisMac: Integration {
         let settings = source.thisMac
         var checks: [Check] = []
         if settings.cpu.enabled {
-            var check = Self.cpuCheck(await CPUSampler.shared.percent(), settings: settings.cpu)
+            var check = Self.cpuCheck(await CPUSampler.shared.percent(for: source.id), settings: settings.cpu)
             if check.state.isBreach { check.message = await Self.top(.cpu) }
             checks.append(check)
         }
@@ -171,19 +171,28 @@ public struct ThisMac: Integration {
     }
 }
 
-/// CPU busy share since the previous check, so a short compile spike doesn't fire but sustained load does.
-/// The first call samples for one second.
+/// CPU busy share since the source's previous check, so a short compile spike doesn't fire but sustained load does.
+/// Each source keeps its own baseline. Without one, or when it is younger than `window` (a second source, Check
+/// Now, Test Connection), the call samples for `window` instead of measuring a near-empty delta.
 actor CPUSampler {
     static let shared = CPUSampler()
-    private var previous: [UInt32]?
+    private var previous: [UUID: (ticks: [UInt32], time: Date)] = [:]
+    private let window: TimeInterval
+    private let ticks: @Sendable () -> [UInt32]?
 
-    func percent() async -> Double? {
-        if previous == nil {
-            previous = ThisMac.cpuTicks()
-            try? await Task.sleep(nanoseconds: 1_000_000_000)
+    init(window: TimeInterval = 1, ticks: @escaping @Sendable () -> [UInt32]? = { ThisMac.cpuTicks() }) {
+        self.window = window
+        self.ticks = ticks
+    }
+
+    func percent(for id: UUID) async -> Double? {
+        var start = previous[id]
+        if start == nil || Date().timeIntervalSince(start!.time) < window {
+            start = ticks().map { ($0, Date()) }
+            try? await Task.sleep(nanoseconds: UInt64(window * 1_000_000_000))
         }
-        guard let current = ThisMac.cpuTicks() else { return nil }
-        defer { previous = current }
-        return previous.flatMap { ThisMac.cpuPercent(previous: $0, current: current) }
+        guard let current = ticks() else { return nil }
+        previous[id] = (current, Date())
+        return start.flatMap { ThisMac.cpuPercent(previous: $0.ticks, current: current) }
     }
 }

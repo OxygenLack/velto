@@ -10,7 +10,11 @@ struct SourceEditor: View {
     /// The editor's value as last saved or read: what an edit is compared with, so only the fields the
     /// user changed are written back.
     @State private var saved: Source?
+    /// The kind before the Type picker changed it, so a switch can tell a default URL from a typed one.
+    @State private var kindBefore: SourceKind?
     @State private var secret = ""
+    /// A Keychain read or write that failed, shown under the secret field.
+    @State private var keychainError: String?
     @State private var testResult: TestResult?
     @State private var testing = false
     @FocusState private var nameFocused: Bool
@@ -174,6 +178,11 @@ struct SourceEditor: View {
                             SecureField("", text: $secret).glassField().frame(width: 360)
                         }
                     }
+                    if let keychainError {
+                        Label(keychainError, systemImage: "exclamationmark.triangle.fill")
+                            .font(.system(size: 12)).foregroundStyle(Glass.warning)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
 
             }
@@ -264,13 +273,16 @@ struct SourceEditor: View {
         }
         .onAppear {
             saved = source
-            secret = Secrets.read(source.id) ?? ""
+            kindBefore = source.kind
+            do { secret = try Secrets.read(source.id) ?? ""; keychainError = nil }
+            catch { keychainError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription }
             if source.name.isEmpty && source.url.isEmpty { nameFocused = true }
         }
         .onChange(of: source.kind) { kind in
-            if !kind.authMethods.isEmpty, !kind.authMethods.contains(source.auth) { source.auth = kind.authMethods[0] }
-            if kind.authMethods.isEmpty { source.auth = .none }
-            if source.url.isEmpty, let url = kind.defaultURL { source.url = url }
+            defer { kindBefore = kind }
+            guard let old = kindBefore, old != kind else { return }
+            let switched = source.switchingKind(from: old)
+            if switched != source { source = switched }
         }
         .onChange(of: urlFocused) { focused in if !focused { normalizeURL() } }
         .onChange(of: source) { new in
@@ -287,6 +299,7 @@ struct SourceEditor: View {
         .onChange(of: monitor.config.sources.first { $0.id == source.id }) { current in
             guard let current, current != source else { return }
             saved = current
+            kindBefore = current.kind
             source = current
         }
         .onDisappear {
@@ -297,7 +310,8 @@ struct SourceEditor: View {
         }
         .onChange(of: secret) { value in
             testResult = nil
-            Secrets.write(value, for: source.id)
+            do { try Secrets.write(value, for: source.id); keychainError = nil }
+            catch { keychainError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription }
         }
     }
 
@@ -736,6 +750,11 @@ struct SettingsForm: View {
             if let error = monitor.configError {
                 Banner(icon: "exclamationmark.triangle.fill", color: Glass.warning, title: error,
                        text: "Velto won't overwrite the file. Fix or remove it at \(Store.configURL.path), then restart Velto.")
+            }
+            if !monitor.writeFailures.isEmpty {
+                Banner(icon: "exclamationmark.triangle.fill", color: Glass.warning, title: "Velto couldn't save everything",
+                       text: monitor.writeFailures.keys.sorted().compactMap { monitor.writeFailures[$0] }.joined(separator: "\n")
+                           + "\nCheck free disk space and the permissions of \(Store.directory.path).")
             }
             if !monitor.importNotes.isEmpty {
                 Banner(icon: "info.circle.fill", color: Glass.info, title: "Imported from Pulse", text: monitor.importNotes.joined(separator: "\n")) {

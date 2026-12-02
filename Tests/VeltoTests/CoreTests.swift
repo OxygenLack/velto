@@ -259,4 +259,52 @@ extension CoreTests {
         #expect(throws: FetchError.self) { try Shell.tokenLine("\n") }
         #expect(throws: FetchError.self) { try Shell.tokenLine("to\u{1B}k") }
     }
+
+    @Test("#95: switching kind replaces a default URL, keeps a typed one") func switchingKind() {
+        var github = Source(kind: .githubActions, url: "https://api.github.com", auth: .bearer)
+        github.kind = .gitlab
+        let gitlab = github.switchingKind(from: .githubActions)
+        #expect(gitlab.url == "https://gitlab.com" && gitlab.auth == .bearer, "default URL replaced, supported auth kept")
+        var custom = Source(kind: .githubActions, url: "https://ghe.example.com/api/v3", auth: .bearer)
+        custom.kind = .gitlab
+        #expect(custom.switchingKind(from: .githubActions).url == "https://ghe.example.com/api/v3", "typed URL stays")
+        var toPrometheus = Source(kind: .gitlab, url: "https://gitlab.com/", auth: .apiKey)
+        toPrometheus.kind = .prometheus
+        let prometheus = toPrometheus.switchingKind(from: .gitlab)
+        #expect(prometheus.url.isEmpty && prometheus.auth == .none, "no default: cleared; unsupported auth falls back")
+        var empty = Source(kind: .prometheus)
+        empty.kind = .pagerduty
+        #expect(empty.switchingKind(from: .prometheus).url == "https://api.pagerduty.com", "empty URL gets the new default")
+    }
+
+    @Test("#22: one source state for every surface") func sourceState() {
+        let unchecked = SourceSnapshot(source: prod)
+        #expect(SourceState(source: prod, snapshot: unchecked, now: now) == .unchecked, "never checked")
+        #expect(SourceState(source: prod, snapshot: nil, now: now) == .unchecked, "no snapshot entry yet")
+        #expect(!SourceState(snapshot: unchecked, now: now).summary.contains("0 firing") && SourceState(snapshot: unchecked, now: now).summary != "ok", "no calm count before a check")
+        var off = prod; off.enabled = false
+        #expect(SourceState(source: off, snapshot: ok(prod), now: now) == .off, "off wins")
+        #expect(SourceState(source: Source(kind: .prometheus), snapshot: nil, now: now) == .incomplete("Needs a URL"), "incomplete")
+        var paused = ok(prod, [critical]); paused.pausedReason = "VPN required"
+        #expect(SourceState(snapshot: paused, now: now) == .paused("VPN required"), "paused")
+        var pausedNeverChecked = SourceSnapshot(source: prod); pausedNeverChecked.pausedReason = "VPN required"
+        #expect(SourceState(snapshot: pausedNeverChecked, now: now) == .paused("VPN required"), "paused before its first check")
+        #expect(SourceState(snapshot: failed(prod, [critical]), now: now) == .offline("Timed out after 10s"), "offline")
+        #expect(SourceState(snapshot: ok(prod, [critical, warning]), now: now) == .firing(count: 2, snoozed: 0, worst: .critical), "firing")
+        #expect(SourceState(snapshot: ok(prod), now: now) == .clear(snoozed: 0), "clear")
+        #expect(SourceState(snapshot: ok(prod), now: now).summary == "ok", "clear summary")
+        let unknown = Check(id: "u", name: "Queue", display: "no data", state: .unknown)
+        #expect(SourceState(snapshot: ok(prod).with(checks: [unknown]), now: now) == .unverified(unknown: 1, snoozed: 0), "no data is not clear")
+
+        let unlabelled = Alert(id: "n", name: "NoLevel", severity: .none)
+        let state = SourceState(snapshot: ok(prod, [unlabelled]), now: now)
+        #expect(state == .firing(count: 1, snoozed: 0, worst: .none) && state.tone == .critical, "an alert without severity reads critical")
+        #expect(Severity.none.tone == .critical && Severity.info.tone == .info, "one severity-to-tone map")
+        #expect(SourceState(snapshot: failed(prod), now: now).tone == .warning && SourceState(snapshot: unchecked, now: now).tone == .muted, "tones")
+
+        let xbar = Render.xbar(snapshot([unchecked, ok(lab)]), cli: "/bin/velto", now: now)
+        #expect(xbar.contains("production: not checked yet") && xbar.contains("homelab: ok"), "xbar per-source line")
+        let alerts = Render.alerts(snapshot([unchecked]), style: .init(color: false), now: now)
+        #expect(alerts.contains("production  not checked yet") && !alerts.contains("0 firing"), "alerts per-source line")
+    }
 }

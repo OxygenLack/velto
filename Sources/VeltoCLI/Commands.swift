@@ -224,13 +224,8 @@ func sourcesCommand() {
 }
 
 func sourceLine(_ source: Source, _ config: Config) -> String {
-    let state = snapshot?.sources.first { $0.id == source.id }
-    var parts = [source.kind.label]
-    if !source.enabled { parts.append("off") }
-    else if !source.isComplete { parts.append(source.kind.integration.incompleteHint.lowercased()) }
-    else if let reason = state?.pausedReason { parts.append("paused · \(reason)") }
-    else if state?.error != nil { parts.append("offline") }
-    else if let state { parts.append(state.attention() == 0 ? "ok" : "\(state.attention()) firing") }
+    let state = SourceState(source: source, snapshot: snapshot?.sources.first { $0.id == source.id })
+    var parts = [source.kind.label, Format.stripControls(state.summary)]
     parts.append("every \(Config.intervalLabel(config.interval(for: source)))")
     return parts.joined(separator: " · ")
 }
@@ -315,6 +310,7 @@ func sourceAdd() {
     let secret = flag("--secret-stdin")
     applySourceOptions(&source)
     done()
+    source = valid(source)
     print(send(.saveSource(source)) ?? "")
     if secret { print(send(.setSecret(source: source.id, secret: readSecret())) ?? "") }
     else if [.bearer, .basic, .apiKey].contains(source.auth) {
@@ -327,8 +323,13 @@ func sourceEdit() {
     let secret = flag("--secret-stdin")
     applySourceOptions(&source)
     done()
-    print(send(.saveSource(source)) ?? "")
+    print(send(.saveSource(valid(source))) ?? "")
     if secret { print(send(.setSecret(source: source.id, secret: readSecret())) ?? "") }
+}
+
+/// The source as the app will store it, or the reason it can't be. The app checks again on save.
+func valid(_ source: Source) -> Source {
+    do { return try source.validated() } catch { fail((error as? LocalizedError)?.errorDescription ?? error.localizedDescription) }
 }
 
 func sourceShow() {
@@ -368,7 +369,7 @@ func sourceShow() {
 func sourceApply() {
     let file = required("file, or - for stdin")
     done()
-    print(send(.saveSource(decodeSource(file))) ?? "")
+    print(send(.saveSource(valid(decodeSource(file)))) ?? "")
 }
 
 func decodeSource(_ path: String) -> Source {
@@ -404,9 +405,6 @@ func applySourceOptions(_ source: inout Source) {
         let names: [String: AuthMethod] = ["none": .none, "bearer": .bearer, "command": .command, "basic": .basic, "apikey": .apiKey, "api-key": .apiKey]
         guard let method = names[auth.lowercased()] else { fail("--auth takes none, bearer, command, basic or api-key") }
         source.auth = method
-    }
-    if !integration.authMethods.isEmpty, !integration.authMethods.contains(source.auth) {
-        fail("\(source.kind.label) supports " + integration.authMethods.map(\.label).joined(separator: ", ").lowercased())
     }
     if let value = option("--skip-tls") { source.skipTLSVerify = onOff(value, "--skip-tls") }
     if let link = option("--link") { source.linkURL = link }

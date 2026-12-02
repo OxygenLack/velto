@@ -38,9 +38,79 @@ extension Source {
         return connection(old) != connection(new)
     }
 
+    /// The editor switched this source to its current kind from `old`: the auth method becomes one the
+    /// new kind offers, and a URL that is empty or still the old kind's default becomes the new default.
+    /// A URL the user typed stays.
+    public func switchingKind(from old: SourceKind) -> Source {
+        var s = self
+        s.auth = Self.supportedAuth(s.auth, for: kind)
+        let trimmed = URLText.trimmed(url)
+        if trimmed.isEmpty || old.defaultURL.map({ URLText.trimmed($0).caseInsensitiveCompare(trimmed) == .orderedSame }) == true {
+            s.url = kind.defaultURL ?? ""
+        }
+        return s
+    }
+
+    /// `auth` when the kind offers it, else the kind's first method; `.none` for kinds without auth.
+    static func supportedAuth(_ auth: AuthMethod, for kind: SourceKind) -> AuthMethod {
+        let methods = kind.authMethods
+        return methods.isEmpty ? .none : methods.contains(auth) ? auth : methods[0]
+    }
+
+    /// The source as Velto stores it: the URL in the kind's form with a scheme, settings that belong to
+    /// other kinds back to their defaults, an auth method the kind offers and an interval of at least 5 s.
+    /// The CLI, the control socket and imports all save through this; the editor applies the same rules.
+    public func normalized() -> Source {
+        var s = self
+        let integration = kind.integration
+        if kind.needsURL {
+            let url = integration.normalize(s.url)
+            s.url = url.isEmpty ? "" : URLText.withScheme(url)
+        } else {
+            s.url = ""
+        }
+        if !kind.usesTenant { s.orgID = "" }
+        s.auth = Self.supportedAuth(s.auth, for: kind)
+        if !kind.supportsPinnedQueries { s.queries = [] }
+        if !kind.supportsScrapeTargets { s.watchTargets = false }
+        if kind != .probes { s.probes = [] }
+        if kind != .thisMac { s.thisMac = ThisMacSettings() }
+        if kind != .docker { s.dockerContext = "" }
+        if kind.group != .ci { s.repos = [] }
+        if !kind.isPlan { s.planLimit = PlanUsage.defaultLimit }
+        s.refreshSeconds = s.refreshSeconds.map { max(5, $0) }
+        return s
+    }
+
+    /// Refuses what `normalized()` would have to guess at: an auth method the kind doesn't offer, an
+    /// interval under 5 s, a URL that has no host.
+    public func validate() throws {
+        let methods = kind.authMethods
+        if !methods.isEmpty, !methods.contains(auth) {
+            throw SourceError("\(kind.label) supports " + methods.map(\.label).joined(separator: ", ").lowercased())
+        }
+        if let seconds = refreshSeconds, seconds < 5 { throw SourceError("the interval must be at least 5 seconds") }
+        if kind.needsURL {
+            let url = normalized().url
+            if !url.isEmpty, URL(string: url)?.host?.isEmpty != false { throw SourceError("\"\(self.url)\" isn't a URL") }
+        }
+    }
+
+    /// `validate()`, then `normalized()`.
+    public func validated() throws -> Source {
+        try validate()
+        return normalized()
+    }
+
     /// A source just added with "Other Source…" and not filled in yet: reused by the next "Add Source"
     /// and dropped when its editor closes. A kind without a URL (probes, This Mac) is never blank.
     public var isBlank: Bool { kind.needsURL && url.isEmpty && name.isEmpty }
+}
+
+/// Why a source can't be saved, in the CLI's terse style.
+public struct SourceError: LocalizedError, Equatable, Sendable {
+    public let errorDescription: String?
+    public init(_ message: String) { errorDescription = message }
 }
 
 extension Config {

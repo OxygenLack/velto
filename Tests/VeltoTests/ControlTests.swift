@@ -138,4 +138,32 @@ import Testing
         #expect(Control.needsConfirmation(renamed, old: old, hasSecret: true) == nil, "rename")
         #expect(Source.serverChanged(old, moved) && !Source.serverChanged(old, path))
     }
+
+    @Test("#23: sources are validated and normalized in Core") func validation() throws {
+        var foreign = Source(kind: .prometheus, url: "prom.example.com/api/v1/alerts/", orgID: "t", probes: [Probe(type: .http, target: "https://x")],
+                             dockerContext: "colima", repos: ["a/b"], refreshSeconds: 30)
+        foreign.thisMac.memory = false
+        foreign.planLimit = MetricSetting(true, warn: 1, crit: 2)
+        let clean = try foreign.validated()
+        #expect(clean.url == "https://prom.example.com", "URL without scheme normalised")
+        #expect(clean.probes.isEmpty && clean.dockerContext.isEmpty && clean.repos.isEmpty && clean.orgID.isEmpty, "foreign fields cleared")
+        #expect(clean.thisMac == ThisMacSettings() && clean.planLimit == PlanUsage.defaultLimit, "foreign settings back to defaults")
+
+        var apiKey = Source(kind: .prometheus, url: "https://p", auth: .apiKey)
+        #expect(throws: SourceError.self) { try apiKey.validate() }
+        apiKey.auth = .bearer
+        #expect(throws: Never.self) { try apiKey.validate() }
+        #expect(throws: SourceError.self) { try Source(kind: .prometheus, url: "https://p", refreshSeconds: 2).validate() }
+        #expect(throws: SourceError.self) { try Source(kind: .grafana, url: "https://exa mple.com").validate() }
+        #expect(throws: Never.self) { try Source(kind: .prometheus).validate() }
+
+        var probes = Source(kind: .probes, url: "https://left-over", auth: .bearer, watchTargets: true)
+        probes = probes.normalized()
+        #expect(probes.auth == .none && probes.url.isEmpty && !probes.watchTargets, "a kind without auth or URL keeps none")
+        #expect(Source(kind: .pagerduty, auth: .none).normalized().auth == .apiKey, "import coerces auth to one the kind offers")
+
+        let backup = try Backup.export([foreign])
+        let imported = try Backup.sources(from: backup, existing: [])
+        #expect(imported.first?.probes.isEmpty == true && imported.first?.url == "https://prom.example.com", "imports are normalized")
+    }
 }

@@ -240,6 +240,8 @@ func doctor() {
     do { config = try Store.loadConfig() } catch { config = nil; row(false, "config unreadable: \(error.localizedDescription)") }
     row(config != nil, "config    \(Store.configURL.path)")
     row(snapshot != nil, "snapshot  \(Store.snapshotURL.path)")
+    // The app keeps running when a write fails; this is where the user can see it from a terminal.
+    for name in Store.unwritable() { row(false, "write failed: \(name) (not writable by \(NSUserName()))") }
     print()
     print(style.bold("Local state"))
     let history = History.load()
@@ -254,13 +256,23 @@ func doctor() {
     if let config, !config.sources.isEmpty {
         for source in config.sources {
             let state = snapshot?.sources.first { $0.id == source.id }
-            var ok: Bool? = state?.lastAttempt == nil ? nil : state?.error == nil
+            let sourceState = SourceState(source: source, snapshot: state)
+            var ok: Bool?
             var line = "\(source.displayName) · \(source.kind.label)" + (source.kind.needsURL ? " · \(source.url)" : "")
                 + style.muted(" · every \(Config.intervalLabel(config.interval(for: source)))")
-            if let reason = state?.pausedReason { ok = nil; line += style.muted(" · paused · \(reason)") }
-            else if let state, let error = state.error { line += "\n      " + style.critical(error) }
-            else if let at = state?.lastSuccess { line += style.muted(" · ok \(Format.ago(at))") }
-            else { line += style.muted(" · not checked yet") }
+            switch sourceState {
+            case .off, .unchecked, .paused:
+                line += style.muted(" · " + Format.stripControls(sourceState.summary))
+            case .incomplete:
+                ok = false
+                line += " · " + style.warning(sourceState.summary)
+            case .offline(let error):
+                ok = false
+                line += "\n      " + style.critical(Format.stripControls(error))
+            case .firing, .unverified, .clear:
+                ok = true
+                line += style.muted(" · " + sourceState.summary + (state?.lastSuccess.map { " · checked \(Format.ago($0))" } ?? ""))
+            }
             if !source.queries.isEmpty {
                 let failing = (state?.checks ?? []).filter { $0.state == .unknown && $0.message != nil }
                     .filter { check in source.queries.contains { $0.id.uuidString == check.id } }

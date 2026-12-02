@@ -79,6 +79,29 @@ public enum Store {
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 
+    /// "write failed: config.json (errno 28)": the file and, when there is one, the system's error number.
+    public static func writeFailure(_ error: Error, file: String) -> String {
+        func posix(_ error: NSError) -> Int? {
+            if error.domain == NSPOSIXErrorDomain { return error.code }
+            return (error.userInfo[NSUnderlyingErrorKey] as? NSError).flatMap(posix)
+        }
+        let detail = posix(error as NSError).map { "errno \($0)" } ?? (error as NSError).localizedDescription
+        return "write failed: \(file) (\(detail))"
+    }
+
+    /// The files the app writes, and their folder, that this user can't write right now. For `velto doctor`.
+    public static func unwritable(fileManager: FileManager = .default) -> [String] {
+        var bad: [String] = []
+        var isFolder: ObjCBool = false
+        if fileManager.fileExists(atPath: directory.path, isDirectory: &isFolder) {
+            if !isFolder.boolValue || !fileManager.isWritableFile(atPath: directory.path) { bad.append(directory.lastPathComponent) }
+        }
+        for url in [configURL, snapshotURL, historyURL, stateURL] where fileManager.fileExists(atPath: url.path) {
+            if !fileManager.isWritableFile(atPath: url.path) { bad.append(url.lastPathComponent) }
+        }
+        return bad
+    }
+
     public static let encoder: JSONEncoder = {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

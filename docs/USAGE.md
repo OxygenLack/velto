@@ -144,7 +144,9 @@ An alert Velto first saw in the last 10 minutes is marked **New**, in the menu, 
 
 ## Filters and grouping
 
-The menu and the window filter by severity and environment; the menu remembers its filter. Same-name alerts in one source collapse into one row (`DiskSpaceLow ×3`) that expands on click. Grouping is display only: alerts with different labels stay separate alerts, so two incidents that share a name are never merged.
+Velto maps each alert's severity label onto critical, warning or info. `critical`, `page`, `high`, `major`, `disaster` and `urgent` are critical, as are levels 0 to 2 with or without a `P`, `S` or `SEV` prefix (`P1`, `S0`, `SEV2`). `warning`, `medium`, `minor` and level 3 are warnings; `info`, `low`, `debug` and levels 4 and 5 are info. Any other label counts as a warning.
+
+The menu and the window filter by severity and environment; the menu remembers its filter. A filter narrows the alert rows only: each source's line still counts all its firing and snoozed alerts. Same-name alerts in one source collapse into one row (`DiskSpaceLow ×3`) that expands on click. Grouping is display only: alerts with different labels stay separate alerts, so two incidents that share a name are never merged.
 
 ## Snooze and quiet hours
 
@@ -206,7 +208,7 @@ A source can be set to check only on the corporate network (Source → Only chec
 
 ## History and flapping
 
-Velto keeps 7 days of fire and resolve events (at most 5,000) in `history.jsonl` next to the snapshot. An alert that started firing 3 or more times in the last hour is marked `⟳ 4× in 1h`. The window's Alerts page has a History tab for the last 24 hours; `velto history` prints it in the terminal.
+Velto keeps 7 days of fire and resolve events (at most 5,000) in `history.jsonl` next to the snapshot. An alert that started firing 3 or more times in the last hour in the same source is marked `⟳ 4× in 1h`. The window's Alerts page has a History tab for the last 24 hours; `velto history` prints it in the terminal.
 
 The History tab shows the last 24 hours or 7 days, with a per-day count of fires and resolves, and shares the search field with the Firing tab.
 
@@ -232,7 +234,7 @@ CSV columns, with dates in ISO 8601 UTC and fields quoted per RFC 4180. A field 
 
 ## Pinned queries
 
-Prometheus and Mimir sources can watch PromQL values without an alert rule (Source → Pinned queries). Each query has a unit, a side that is bad (above or below) and optional warn and crit thresholds; a value strictly past a threshold counts as firing. An empty result shows `no data` and is never treated as healthy. A broken query marks only its own check, not the whole source. `velto checks` lists every check, healthy ones too.
+Prometheus and Mimir sources can watch PromQL values without an alert rule (Source → Pinned queries). Each query has a unit, a side that is bad (above or below) and optional warn and crit thresholds; a value strictly past a threshold counts as firing. An empty result shows `no data` and is never treated as healthy: with nothing firing, the status is `? 1 check no data` (`?` in the menu bar and in Starship) instead of all clear. A broken query marks only its own check, not the whole source. `velto checks` lists every check, healthy ones too.
 
 Presets:
 
@@ -280,7 +282,7 @@ velto pause --for 1h                          # pause notifications · velto res
 Sources:
 
 ```bash
-velto sources                                 # id, kind and state of each source
+velto sources                                 # id, kind and state: off, not checked yet, paused, offline, 2 firing, ok
 velto source kinds                            # what you can add
 velto source add prometheus --name Prod --url https://prom.example.com --requires vpn
 velto source add mimir --url https://mimir.example.com --org team-a --auth bearer --secret-stdin < token.txt
@@ -297,6 +299,8 @@ velto source disable Prod                     # enable, duplicate, move Prod up|
 **What the CLI may do.** `velto` talks to the app over a socket, `control.sock` in Velto's folder (`~/Library/Application Support/co.varell.velto`), that only your macOS user can open. Each request carries a token from `control.token` next to it, which the app writes anew at every launch, and the app checks the caller's user id. Anything running as your user can therefore use `velto`, just as it could edit `config.json`. To keep such a program from quietly running commands or redirecting secrets, the app asks before it carries out four kinds of request from the terminal: a new or changed token command, a URL change to another host, scheme or port on a source with a stored secret, storing or deleting a secret (`velto source secret`, `--secret-stdin`), and `velto backup import`. The CLI prints `Confirm in Velto if it asks…` and waits up to 3 minutes. A URL change to another server deletes the source's stored secret, so it is never sent to the new host. The CLI and the app must be the same version.
 
 `velto source help` lists every option. For anything without one, edit the JSON: `velto source show Prod --json > prod.json`, change it, then `velto source apply prod.json`.
+
+Sources saved from the CLI, and sources imported from a backup, follow the editor's rules. The URL is normalised (a bare host gets `https://`) and settings that belong to another kind are cleared, such as probes on a Prometheus source. An authentication method the kind doesn't offer, an interval under 5 seconds, or a URL without a host is refused with a message. An import switches an unsupported method to the kind's first one. When you change a source's type in the editor, a URL that is empty or still the old type's default becomes the new type's default; a URL you typed stays.
 
 Settings and the rest:
 
@@ -333,7 +337,7 @@ exec /opt/homebrew/bin/velto status --format xbar
 
 ### Waybar
 
-`velto status --format waybar` prints Waybar's JSON with `text`, `tooltip` and a `class` per state (`healthy`, `firing`, `partial`, `stale`, `offline`). The CLI is macOS-only for now.
+`velto status --format waybar` prints Waybar's JSON with `text`, `tooltip` and a `class` per state (`healthy`, `firing`, `unverified`, `partial`, `stale`, `offline`). `unverified` means nothing is firing but a check returned no data. The CLI is macOS-only for now.
 
 ## How it works
 
@@ -344,5 +348,6 @@ Only one copy of the app runs at a time; opening a second one brings the running
 ## Troubleshooting
 
 - If a source is offline, check its URL, credentials, and network access. Run `velto doctor` to see the last error for each source.
+- If Velto can't write its files or reach the Keychain, Settings shows **Velto couldn't save everything** with the file and error number, for example `write failed: config.json (errno 28)`. `velto doctor` lists files in Velto's folder that you can't write.
 - If a source is paused, check its VPN or DNS requirement under **Only check when**.
 - If the CLI says `? unavailable`, open Velto and run **Check Now** to create the first snapshot.

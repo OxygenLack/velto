@@ -359,6 +359,7 @@ private struct OverviewPage: View {
         switch status.health {
         case .healthy: return "All clear across \(sources)."
         case .firing: return "\(status.firing) \(status.firing == 1 ? "alert is" : "alerts are") firing across \(sources)."
+        case .unverified: return "Nothing is firing, but \(status.unknownChecks == 1 ? "1 check returned" : "\(status.unknownChecks) checks returned") no data."
         case .partial: return "\(status.firing) firing, and \(status.offline == 1 ? "1 source is" : "\(status.offline) sources are") unreachable."
         case .offline: return "Velto can't reach your sources right now."
         case .stale: return "Showing cached alerts. The last check is too old to trust."
@@ -1077,13 +1078,20 @@ private struct SourceStatusLine: View {
 
     private func text(now: Date) -> Text {
         let kind = Text(source.kind.label + " · ").foregroundColor(Glass.muted)
-        guard source.enabled else { return kind + Text("Off · not checked").foregroundColor(Glass.muted) }
-        guard source.isComplete else { return kind + Text(source.kind.incompleteHint).foregroundColor(Glass.muted) }
-        guard let state, let attempt = state.lastAttempt else { return kind + Text("Checking…").foregroundColor(Glass.muted) }
-        if let reason = state.pausedReason { return kind + Text("Paused · \(reason)").foregroundColor(Glass.muted) }
-        if let error = state.error { return kind + Text(error).foregroundColor(Glass.critical) }
-        let count = state.attention(now: now)
-        return kind + Text("Connected · \(count) firing · checked \(Format.ago(state.lastSuccess ?? attempt, now: now))").foregroundColor(Glass.muted)
+        let current = SourceState(source: source, snapshot: state, now: now)
+        let checked = (state?.lastSuccess ?? state?.lastAttempt).map { " · checked \(Format.ago($0, now: now))" } ?? ""
+        switch current {
+        case .off: return kind + Text("Off · not checked").foregroundColor(Glass.muted)
+        case .incomplete(let hint): return kind + Text(hint).foregroundColor(Glass.muted)
+        case .unchecked: return kind + Text("Checking…").foregroundColor(Glass.muted)
+        case .paused(let reason): return kind + Text("Paused · \(reason)").foregroundColor(Glass.muted)
+        case .offline(let error): return kind + Text(error).foregroundColor(Glass.critical)
+        case .firing, .clear: return kind + Text("Connected · \(current.firing) firing" + checked).foregroundColor(Glass.muted)
+        case .unverified(let unknown, _):
+            return kind + Text("Connected · 0 firing · ").foregroundColor(Glass.muted)
+                + Text(unknown == 1 ? "1 check no data" : "\(unknown) checks no data").foregroundColor(Glass.warning)
+                + Text(checked).foregroundColor(Glass.muted)
+        }
     }
 }
 
@@ -1099,7 +1107,7 @@ private struct SourceRow: View {
         HStack(spacing: 14) {
             Button(action: open) {
                 HStack(spacing: 14) {
-                    GlowDot(color: Glass.color(for: state), size: 9).frame(width: 22)
+                    GlowDot(color: Glass.color(for: SourceState(source: source, snapshot: state)), size: 9).frame(width: 22)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(source.name.isEmpty ? (source.kind.needsURL ? "New source" : source.displayName) : source.name).font(.system(size: 14, weight: .semibold))
                         HStack(spacing: 6) {
@@ -1134,20 +1142,24 @@ private struct SourceRow: View {
     }
 
     @ViewBuilder private var trailing: some View {
-        if !source.enabled {
+        let current = SourceState(source: source, snapshot: state)
+        switch current {
+        case .off:
             Chip(text: "Off", color: Glass.muted)
-        } else if let reason = state?.pausedReason {
+        case .paused(let reason):
             Chip(text: "Paused · \(reason)", color: Glass.muted)
-        } else if let state, state.lastAttempt != nil {
-            if let error = state.error {
-                Text(error).font(.system(size: 12)).foregroundStyle(Glass.warning).lineLimit(1).frame(maxWidth: 260, alignment: .trailing)
-            } else if state.attention() == 0 {
-                Chip(text: "All clear", color: Glass.healthy)
-            } else {
-                Chip(text: "\(state.attention()) firing", color: Glass.color(for: state))
-            }
-        } else {
-            Text(source.isComplete ? "Not checked yet" : "Incomplete").font(.system(size: 12)).foregroundStyle(Glass.muted)
+        case .offline(let error):
+            Text(error).font(.system(size: 12)).foregroundStyle(Glass.warning).lineLimit(1).frame(maxWidth: 260, alignment: .trailing)
+        case .clear:
+            Chip(text: "All clear", color: Glass.healthy)
+        case .firing(let count, _, _):
+            Chip(text: "\(count) firing", color: Glass.color(for: current))
+        case .unverified(let unknown, _):
+            Chip(text: unknown == 1 ? "1 check no data" : "\(unknown) checks no data", color: Glass.warning)
+        case .unchecked:
+            Text("Not checked yet").font(.system(size: 12)).foregroundStyle(Glass.muted)
+        case .incomplete:
+            Text("Incomplete").font(.system(size: 12)).foregroundStyle(Glass.muted)
         }
     }
 }

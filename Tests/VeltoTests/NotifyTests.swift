@@ -3,6 +3,17 @@ import Testing
 @testable import VeltoCore
 
 @Suite struct NotifyTests {
+    @Test("#33: per-source line counts snoozed alerts and breaches from the whole source") func perSourceLine() {
+        var a = warning; a.snoozedUntil = now.addingTimeInterval(3600)
+        var b = Alert(id: "3", name: "Other", severity: .warning); b.snoozedUntil = now.addingTimeInterval(3600)
+        let breach = Check(id: "q", name: "Disk free", value: 4, display: "4 %", state: .crit)
+        let snap = snapshot([ok(prod, [a, b]).with(checks: [breach])])
+        let text = Render.alerts(snap, style: .init(color: false), now: now)
+        #expect(text.contains("production  1 firing · 2 snoozed"), "2 snoozed alerts + 1 breach")
+        let filtered = Render.alerts(snap, filter: AlertFilter(minimum: .critical), style: .init(color: false), now: now)
+        #expect(filtered.contains("production  1 firing · 2 snoozed"), "a severity filter keeps the counts")
+    }
+
     @Test("Filters and grouping") func filters() throws {
         let d2 = Alert(id: "d2", name: "DiskSpaceLow", severity: .warning, target: "postgres-02", summary: "Disk at 91%", labels: ["env": "prod"])
         let mem = Alert(id: "m", name: "HighMemoryUsage", severity: .critical, target: "api-01", labels: ["environment": "staging"])
@@ -25,7 +36,7 @@ import Testing
         #expect(text.contains("● DiskSpaceLow ×3      postgres-02, postgres-03, postgres-04\n"), "grouped row")
         #expect(text.contains("● HighMemoryUsage      api-01\n"), "single-alert group renders as a plain row")
         let filtered = Render.alerts(snapshot([ok(prod, all)]), filter: AlertFilter(environment: "staging"), style: .init(color: false), now: now)
-        #expect(filtered.contains("1 firing") && !filtered.contains("DiskSpaceLow"), "env filter in output")
+        #expect(filtered.contains("production  4 firing") && !filtered.contains("DiskSpaceLow"), "env filter narrows rows, not the source's count (#33)")
         #expect(try! Store.decoder.decode(AlertFilter.self, from: Data("{}".utf8)) == AlertFilter(), "empty filter decodes")
     }
 

@@ -11,39 +11,47 @@ enum Secrets {
          kSecAttrAccount as String: id.uuidString]
     }
 
-    static func read(_ id: UUID) -> String? {
+    /// Nil when no secret is stored. Throws `KeychainError` when the Keychain can't be read, so a locked
+    /// or denied Keychain is not mistaken for "no secret".
+    static func read(_ id: UUID) throws -> String? {
         var query = query(id)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: AnyObject?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        try KeychainError.check(status)
+        guard let data = result as? Data else { return nil }
         return String(data: data, encoding: .utf8)
     }
 
     /// An empty value deletes the item, so clearing the field in Settings really clears the secret.
-    static func write(_ value: String, for id: UUID) {
-        guard !value.isEmpty else { return delete(id) }
+    static func write(_ value: String, for id: UUID) throws {
+        guard !value.isEmpty else { return try delete(id) }
         let data = Data(value.utf8)
-        if SecItemUpdate(query(id) as CFDictionary, [kSecValueData as String: data] as CFDictionary) == errSecItemNotFound {
-            var item = query(id)
-            item[kSecValueData as String] = data
-            item[kSecAttrLabel as String] = "Velto source secret"
-            item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            SecItemAdd(item as CFDictionary, nil)
-        }
+        let status = SecItemUpdate(query(id) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        guard status == errSecItemNotFound else { return try KeychainError.check(status) }
+        var item = query(id)
+        item[kSecValueData as String] = data
+        item[kSecAttrLabel as String] = "Velto source secret"
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        try KeychainError.check(SecItemAdd(item as CFDictionary, nil))
     }
 
-    static func delete(_ id: UUID) { SecItemDelete(query(id) as CFDictionary) }
+    /// Nothing stored is not an error.
+    static func delete(_ id: UUID) throws {
+        try KeychainError.check(SecItemDelete(query(id) as CFDictionary), allowing: [errSecItemNotFound])
+    }
 
     static func credentials(for source: Source) async throws -> Credentials {
         switch source.auth {
         case .none: return Credentials()
         case .bearer, .apiKey:
-            if let token = read(source.id) { return Credentials(token: token) }
+            if let token = try read(source.id) { return Credentials(token: token) }
             return Credentials(token: await environment(await fallbackNames(for: source)?.secret))
         case .basic:
             let names = await fallbackNames(for: source)
-            let stored = read(source.id)
+            let stored = try read(source.id)
             let password = stored != nil ? stored : await environment(names?.secret)
             let user = source.username.isEmpty ? await environment(names?.user) : nil
             return Credentials(password: password, username: user)

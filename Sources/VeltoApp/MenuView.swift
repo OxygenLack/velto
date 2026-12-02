@@ -143,7 +143,7 @@ struct MenuView: View {
                     .contextMenu {
                         Button("Edit Source…") { actions.edit(source.id) }
                         if let link { Button("Open Dashboard") { actions.open(link) } }
-                        if source.attention(now: now) > 0 {
+                        if SourceState(snapshot: source, now: now).firing > 0 {
                             Menu("Snooze All in \(source.name)") {
                                 ForEach(Snooze.presets(now: now), id: \.label) { preset in
                                     Button(preset.label) { monitor.snoozeAll(in: source.id, until: preset.until) }
@@ -182,6 +182,7 @@ struct MenuView: View {
         switch status.health {
         case .healthy: status.sources == 1 ? "Source healthy" : "All sources healthy"
         case .firing: "\(status.firing) firing"
+        case .unverified: status.unknownChecks == 1 ? "1 check no data" : "\(status.unknownChecks) checks no data"
         case .partial: "\(status.firing) firing · \(status.offline) unreachable"
         case .offline: status.sources == 1 ? "Source unreachable" : "Sources unreachable"
         case .stale: status.checkedAt.map { "Stale · checked \(Format.ago($0, now: now))" } ?? "Stale"
@@ -199,16 +200,17 @@ struct MenuView: View {
     }
 
     private func color(for source: SourceSnapshot, now: Date) -> Color {
-        if source.lastAttempt == nil { return Theme.neutral }
-        if source.error != nil { return Theme.warning }
-        return source.attention(now: now) == 0 ? Theme.success : Theme.color(for: source.worst(now: now))
+        Theme.color(for: SourceState(snapshot: source, now: now))
     }
 
     private func trailing(for source: SourceSnapshot, now: Date) -> String? {
-        if let reason = source.pausedReason { return "Paused · \(reason.replacingOccurrences(of: " required", with: ""))" }
-        if source.error != nil { return "Unreachable" }
-        let count = source.attention(now: now)
-        return count == 0 ? nil : "\(count)"
+        switch SourceState(snapshot: source, now: now) {
+        case .paused(let reason): "Paused · \(reason.replacingOccurrences(of: " required", with: ""))"
+        case .offline: "Unreachable"
+        case .firing(let count, _, _): "\(count)"
+        case .unverified: "?"
+        default: nil
+        }
     }
 
     private var dashboardURL: URL? {

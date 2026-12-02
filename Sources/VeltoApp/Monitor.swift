@@ -10,6 +10,9 @@ final class Monitor: ObservableObject {
     @Published private(set) var isRefreshing = false
     /// Set when config.json exists but can't be read; the file is then left alone rather than overwritten.
     @Published private(set) var configError: String?
+    /// Writes that failed, by file ("config.json", "Keychain"), for the banner in Settings. A file's entry
+    /// goes when a later write of it succeeds.
+    @Published private(set) var writeFailures: [String: String] = [:]
     /// Lines from the Pulse import that need the user's attention, shown once in Settings.
     @Published var importNotes: [String] = []
     /// The result of the last upstream silence, shown for 10 seconds with an Undo.
@@ -111,7 +114,7 @@ final class Monitor: ObservableObject {
         for source in sources { lastPolled[source.id] = started }
         isRefreshing = true
         Task {
-            let results = await withTaskGroup(of: (UUID, Outcome).self) { group in
+            let results = await withTaskGroup(of: (UUID, CheckRound.Outcome).self) { group in
                 for source in sources {
                     group.addTask {
                         if let condition = source.requires, !(await NetworkGate.satisfied(condition)) {
@@ -125,7 +128,7 @@ final class Monitor: ObservableObject {
                         }
                     }
                 }
-                var results: [UUID: Outcome] = [:]
+                var results: [UUID: CheckRound.Outcome] = [:]
                 for await (id, result) in group { results[id] = result }
                 return results
             }
@@ -133,12 +136,6 @@ final class Monitor: ObservableObject {
             isRefreshing = false
             if refreshQueued { refreshQueued = false; refresh() }
         }
-    }
-
-    private enum Outcome {
-        /// The network condition is unmet: not fetched, nothing about the source changes but the reason.
-        case paused(String)
-        case checked(Result<SourceResult, Error>)
     }
 
     /// A network change: re-check soon, so a paused source resumes (or pauses) without waiting for the timer.
@@ -161,95 +158,39 @@ final class Monitor: ObservableObject {
         guard let baseline = eventBaselines[event.sourceID], event.at >= baseline,
               let source = config.sources.first(where: { $0.id == event.sourceID && $0.isActive }),
               let current = snapshot.sources.first(where: { $0.id == event.sourceID }),
-              InfrastructureEvent.isFresh(current, maximumGap: eventGap(for: source), at: now) else { return false }
+              InfrastructureEvent.isFresh(current, maximumGap: CheckRound.eventGap(for: source, in: config), at: now) else { return false }
         return current.alerts.contains { $0.id == event.alert.id } == (event.kind == .fired)
     }
 
-    private func eventGap(for source: Source) -> TimeInterval { max(120, TimeInterval(config.interval(for: source)) * 3) }
-
-    private func apply(_ results: [UUID: Outcome], polled: [Source], started pollStarted: Date, generation: UUID, at now: Date) {
-        var started: [(source: SourceSnapshot, alert: Alert)] = []
-        var ended: [(source: SourceSnapshot, alert: Alert)] = []
-        var checked: [SourceSnapshot] = []
-        var events: [InfrastructureEvent] = []
-        for index in snapshot.sources.indices {
-            let previous = snapshot.sources[index]
-            guard let outcome = results[previous.id],
-                  let requested = polled.first(where: { $0.id == previous.id }),
-                  let current = config.sources.first(where: { $0.id == previous.id }),
-                  !Source.connectionChanged(requested, current) else { continue }
-            guard case .checked(let result) = outcome else {
-                if case .paused(let reason) = outcome { snapshot.sources[index].pausedReason = reason }
-                eventBaselines[previous.id] = nil
-                continue
-            }
-            snapshot.sources[index].pausedReason = nil
-            let merged = SnapshotMerge.merge(previous: snapshot.sources[index], result: result, now: now)
-            snapshot.sources[index] = merged.source
-            if case .success = result {
-                Snooze.endResolved(&config.mutes, source: merged.source)
-                let gap = eventGap(for: current)
-                if generation == eventGeneration, (0...60).contains(now.timeIntervalSince(pollStarted)) {
-                    let hasBaseline = eventBaselines[previous.id] != nil
-                    let established = hasBaseline && InfrastructureEvent.isFresh(previous, maximumGap: gap, at: now)
-                    events += InfrastructureEvent.transitions(from: previous, to: merged, hasLiveBaseline: hasBaseline, maximumGap: gap, at: now)
-                    if !established { eventBaselines[previous.id] = now }
-                } else if generation == eventGeneration {
-                    eventBaselines[previous.id] = nil
-                }
-            } else {
-                eventBaselines[previous.id] = nil
-            }
-            started += merged.started.map { (merged.source, $0) }
-            ended += merged.ended.map { (merged.source, $0) }
-            checked.append(merged.source)
-        }
-        snapshot.checkedAt = now
-        config.mutes.removeAll { $0.until <= now }
-        if !config.notificationsPaused(now: now) { config.notificationsPausedUntil = nil }
-        applyMutes(now: now)
-        record(started: started, ended: ended, now: now)
-        save()
-        if !events.isEmpty { onInfrastructureEvents?(events) }
-        if !ended.isEmpty { onEndedAlerts?(ended) }
-        // Every rule here silences notifications only; the counts above already stand.
-        let config = config
-        func notifiable(_ item: (source: SourceSnapshot, alert: Alert)) -> Bool {
-            config.shouldNotify(item.alert, sourceID: item.source.id, now: now)
-        }
-        let reminders = config.remindMinutes.map { minutes in
-            Reminders.due(snapshot.sources, last: &lastReminded, interval: TimeInterval(minutes * 60), now: now)
-        } ?? []
-        if lastReminded != savedReminded, (try? Store.save(AppState(lastReminded: lastReminded))) != nil {
-            savedReminded = lastReminded
-        }
-        let outage = outages.update(checked)
-        started = started.filter(notifiable)
-        ended = ended.filter(notifiable)
-        if !started.isEmpty { onNewAlerts?(started) }
-        if !ended.isEmpty, config.notifyResolved { onResolvedAlerts?(ended) }
-        let remind = reminders.filter(notifiable)
-        if !remind.isEmpty { onReminders?(remind) }
-        let down = outage.down.filter { config.shouldNotifySource($0.id, now: now) }
-        let up = outage.up.filter { config.shouldNotifySource($0.id, now: now) }
-        if !down.isEmpty || !up.isEmpty { onOutages?(down, up) }
-    }
-
-    /// Appends fire and resolve events to history and marks alerts that keep coming back.
-    private func record(started: [(source: SourceSnapshot, alert: Alert)], ended: [(source: SourceSnapshot, alert: Alert)], now: Date) {
-        let events = started.map { HistoryEvent(.fired, $0.alert, in: $0.source, at: now) }
-            + ended.map { HistoryEvent(.resolved, $0.alert, in: $0.source, at: now) }
-        try? History.append(events)
-        recentEvents = (recentEvents + events).filter { now.timeIntervalSince($0.at) < History.flapWindow }
-        for s in snapshot.sources.indices {
-            for a in snapshot.sources[s].alerts.indices {
-                let count = History.flapCount(alertID: snapshot.sources[s].alerts[a].id, events: recentEvents, now: now)
-                snapshot.sources[s].alerts[a].flapCount = count >= History.flapThreshold ? count : nil
-            }
-        }
+    private func apply(_ results: [UUID: CheckRound.Outcome], polled: [Source], started: Date, generation: UUID, at now: Date) {
+        var round = CheckRound.State(config: config, snapshot: snapshot, recentEvents: recentEvents, lastReminded: lastReminded,
+                                     outages: outages, eventBaselines: eventBaselines, eventGeneration: eventGeneration)
+        let effects = CheckRound.apply(results, polled: polled, started: started, generation: generation, to: &round, now: now)
+        config = round.config
+        snapshot = round.snapshot
+        recentEvents = round.recentEvents
+        lastReminded = round.lastReminded
+        outages = round.outages
+        eventBaselines = round.eventBaselines
+        for case .history(let events) in effects { persist("history.jsonl") { try History.append(events) } }
         if now.timeIntervalSince(lastPrune) > 3600 {
             lastPrune = now
-            try? History.prune(now: now)
+            persist("history.jsonl") { try History.prune(now: now) }
+        }
+        save()
+        if lastReminded != savedReminded, persist("state.json", { try Store.save(AppState(lastReminded: lastReminded)) }) {
+            savedReminded = lastReminded
+        }
+        for effect in effects {
+            switch effect {
+            case .history: break
+            case .infrastructure(let events): onInfrastructureEvents?(events)
+            case .ended(let items): onEndedAlerts?(items)
+            case .newAlerts(let items): onNewAlerts?(items)
+            case .resolved(let items): onResolvedAlerts?(items)
+            case .reminders(let items): onReminders?(items)
+            case let .outages(down, up): onOutages?(down, up)
+            }
         }
     }
 
@@ -367,7 +308,7 @@ final class Monitor: ObservableObject {
         var copy = config.sources[index]
         copy.id = UUID()
         copy.name = (copy.name.isEmpty ? copy.displayName : copy.name) + " copy"
-        if let secret = Secrets.read(id) { Secrets.write(secret, for: copy.id) }
+        persist("Keychain") { if let secret = try Secrets.read(id) { try Secrets.write(secret, for: copy.id) } }
         update { $0.sources.insert(copy, at: index + 1) }
         return copy
     }
@@ -396,7 +337,7 @@ final class Monitor: ObservableObject {
             }
         }
         for removed in old.sources where !config.sources.contains(where: { $0.id == removed.id }) {
-            Secrets.delete(removed.id)
+            persist("Keychain") { try Secrets.delete(removed.id) }
             config.mutes.removeAll { $0.sourceID == removed.id }
             outages.forget(removed.id)
         }
@@ -412,7 +353,7 @@ final class Monitor: ObservableObject {
     func importFromPulse() {
         guard let text = try? String(contentsOf: Store.pulseConfigURL, encoding: .utf8) else { return }
         let result = PulseImport(toml: text)
-        for (id, secret) in result.secrets { Secrets.write(secret, for: id) }
+        for (id, secret) in result.secrets { persist("Keychain") { try Secrets.write(secret, for: id) } }
         let existing = Set(config.sources.map { $0.url + $0.orgID })
         let added = result.config.sources.filter { !existing.contains($0.url + $0.orgID) }
         if config.sources.isEmpty { config.refreshSeconds = result.config.refreshSeconds }
@@ -441,8 +382,25 @@ final class Monitor: ObservableObject {
         // A broken config is left for the user to fix; saving would replace it with defaults, and the
         // snapshot with one for no sources.
         guard configError == nil else { return }
-        try? Store.save(config)
-        try? Store.save(snapshot)
+        persist("config.json") { try Store.save(config) }
+        persist("snapshot.json") { try Store.save(snapshot) }
+    }
+
+    /// Runs one write. A failure is logged and kept for the Settings banner instead of being dropped;
+    /// the next success of the same write clears it. Returns whether it succeeded.
+    @discardableResult
+    func persist(_ name: String, _ write: () throws -> Void) -> Bool {
+        do {
+            try write()
+            if writeFailures[name] != nil { writeFailures[name] = nil }
+            return true
+        } catch {
+            let message = error is KeychainError ? (error as? LocalizedError)?.errorDescription ?? "Keychain write failed"
+                : Store.writeFailure(error, file: name)
+            NSLog("Velto: %@", message)
+            if writeFailures[name] != message { writeFailures[name] = message }
+            return false
+        }
     }
 
     /// One short tick for all sources instead of a timer per source: intervals can change at any time,
@@ -492,9 +450,11 @@ final class Monitor: ObservableObject {
 
     /// Adds the source, or replaces the one with the same id. From the CLI; the editor edits in place.
     /// A move to another scheme, host or port deletes the stored secret: it was meant for the old server.
-    func save(source: Source) {
+    /// Throws when the source is invalid (see `Source.validate()`); otherwise it is saved normalized.
+    func save(source: Source) throws {
+        let source = try source.validated()
         if let old = config.sources.first(where: { $0.id == source.id }), Source.serverChanged(old, source) {
-            Secrets.delete(source.id)
+            try Secrets.delete(source.id)
         }
         update { config in
             if let index = config.sources.firstIndex(where: { $0.id == source.id }) { config.sources[index] = source }

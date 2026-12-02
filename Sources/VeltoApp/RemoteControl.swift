@@ -84,13 +84,14 @@ final class RemoteControl {
         case .pauseNotifications(let until):
             monitor.pauseNotifications(until: until)
             return until.map { "Notifications paused until \(Format.until($0))" } ?? "Notifications resumed"
-        case .saveSource(let source):
+        case .saveSource(let requested):
+            let source = try requested.validated()
             let old = monitor.config.sources.first { $0.id == source.id }
             let isNew = old == nil
-            if let reason = Control.needsConfirmation(source, old: old, hasSecret: Secrets.read(source.id) != nil) {
+            if let reason = Control.needsConfirmation(source, old: old, hasSecret: try Secrets.read(source.id) != nil) {
                 try require("Change \(source.displayName) from the terminal?", reason, action: isNew ? "Add" : "Save")
             }
-            monitor.save(source: source)
+            try monitor.save(source: source)
             return (isNew ? "Added " : "Saved ") + source.displayName
                 + (source.isComplete ? "" : " · " + source.kind.integration.incompleteHint.lowercased())
         case .removeSource(let id):
@@ -111,7 +112,7 @@ final class RemoteControl {
                         "The request came from velto in a terminal."
                             + (storing ? " Velto will send it to \(URL(string: URLText.withScheme(source.url))?.host ?? source.displayName)." : ""),
                         action: storing ? "Store" : "Delete")
-            if let secret, storing { Secrets.write(secret, for: sourceID) } else { Secrets.delete(sourceID) }
+            if let secret, storing { try Secrets.write(secret, for: sourceID) } else { try Secrets.delete(sourceID) }
             monitor.refresh()
             return (secret?.isEmpty ?? true ? "Removed the secret of " : "Saved the secret of ") + source.displayName
         case .testSource(let id):

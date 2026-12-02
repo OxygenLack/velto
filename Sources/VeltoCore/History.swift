@@ -66,8 +66,9 @@ public enum History {
         try Store.writeData(data, to: Store.historyURL)
     }
 
-    /// How often this alert started firing in the last hour.
-    public static func flapCount(alertID: String, events: [HistoryEvent], now: Date) -> Int {
-        events.filter { $0.kind == .fired && $0.alertID == alertID && now.timeIntervalSince($0.at) < flapWindow && $0.at <= now }.count
+    /// How often this alert of this source started firing in the last hour. Alert ids are only unique
+    /// within a source: two Prometheus servers can both fire `HighMemoryUsage` for the same labels.
+    public static func flapCount(sourceID: UUID, alertID: String, events: [HistoryEvent], now: Date) -> Int {
+        events.filter { $0.kind == .fired && $0.sourceID == sourceID && $0.alertID == alertID && now.timeIntervalSince($0.at) < flapWindow && $0.at <= now }.count
     }
 }

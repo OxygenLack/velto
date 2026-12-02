@@ -17,28 +17,19 @@ enum Glass {
     static let healthy = Color(hex: 0x6EBFA5)
     static let info = Color(hex: 0x78A6D8)
 
-    static func color(for severity: Severity) -> Color {
-        switch severity {
-        case .critical, .none: critical
+    static func color(for tone: Tone) -> Color {
+        switch tone {
+        case .critical: critical
         case .warning: warning
         case .info: info
+        case .success: healthy
+        case .muted: muted.opacity(0.6)
         }
     }
 
-    static func color(for source: SourceSnapshot?) -> Color {
-        guard let source, source.lastAttempt != nil, !source.isPaused else { return muted.opacity(0.6) }
-        if source.error != nil { return warning }
-        return source.attention() == 0 ? healthy : color(for: source.worst())
-    }
-
-    static func color(for status: Status) -> Color {
-        switch status.health {
-        case .healthy: healthy
-        case .firing, .partial: color(for: status.worst)
-        case .stale, .offline: warning
-        case .loading, .unconfigured, .unavailable, .paused: muted.opacity(0.6)
-        }
-    }
+    static func color(for severity: Severity) -> Color { color(for: severity.tone) }
+    static func color(for state: SourceState) -> Color { color(for: state.tone) }
+    static func color(for status: Status) -> Color { color(for: status.health.tone(worst: status.worst)) }
 
     /// Strong ease-out, the brand's motion curve: quick to respond, calm to settle.
     static func easeOut(_ duration: Double = 0.24) -> Animation { .timingCurve(0.23, 1, 0.32, 1, duration: duration) }

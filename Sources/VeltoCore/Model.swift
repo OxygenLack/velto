@@ -347,19 +347,27 @@ public struct QuietHours: Codable, Equatable, Sendable {
 public enum Severity: String, Codable, Comparable, CaseIterable, Sendable {
     case critical, warning, info, none
 
-    /// Maps the many spellings seen in the wild ("page", "P1", "high", "3 - Moderate") onto four levels.
+    /// Maps the many spellings seen in the wild ("page", "P1", "SEV2", "high", "3 - Moderate") onto four levels.
     public init(label: String?) {
         let value = (label ?? "").trimmingCharacters(in: .whitespaces).lowercased()
         switch value {
         case "": self = .none
-        case "critical", "crit", "page", "high", "error", "fatal", "emergency", "p1", "p2": self = .critical
-        case "warning", "warn", "medium", "moderate", "p3": self = .warning
-        case "info", "informational", "low", "notice", "p4", "p5", "none", "ok": self = .info
+        case "critical", "crit", "page", "high", "error", "fatal", "emergency", "major", "disaster", "urgent": self = .critical
+        case "warning", "warn", "medium", "moderate", "minor": self = .warning
+        case "info", "informational", "low", "notice", "debug", "none", "ok": self = .info
         default:
-            if value.hasPrefix("1") || value.hasPrefix("2") { self = .critical }
-            else if value.hasPrefix("3") { self = .warning }
-            else if value.hasPrefix("4") || value.hasPrefix("5") { self = .info }
-            else { self = .warning } // unknown but present: worth a look, not a page
+            // A level number, alone or after "p", "s" or "sev": 0 to 2 page, 3 warns, 4 and 5 inform.
+            var digits = Substring(value)
+            for prefix in ["sev", "s", "p"] where digits.hasPrefix(prefix) {
+                let rest = digits.dropFirst(prefix.count)
+                if rest.first?.isNumber == true { digits = rest; break }
+            }
+            switch digits.first {
+            case "0", "1", "2": self = .critical
+            case "3": self = .warning
+            case "4", "5": self = .info
+            default: self = .warning // unknown but present: worth a look, not a page
+            }
         }
     }
 

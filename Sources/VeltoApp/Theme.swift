@@ -16,23 +16,19 @@ enum Theme {
     static let info = Color(nsColor: .systemBlue)
     static let neutral = Color(nsColor: .systemGray)
 
-    static func color(for severity: Severity) -> Color {
-        switch severity {
+    static func color(for tone: Tone) -> Color {
+        switch tone {
         case .critical: critical
         case .warning: warning
         case .info: info
-        case .none: neutral
+        case .success: success
+        case .muted: neutral
         }
     }
 
-    static func color(for status: Status) -> Color {
-        switch status.health {
-        case .healthy: success
-        case .firing, .partial: status.worst == .none ? critical : color(for: status.worst)
-        case .stale, .offline: warning
-        case .loading, .unconfigured, .unavailable, .paused: neutral
-        }
-    }
+    static func color(for severity: Severity) -> Color { color(for: severity.tone) }
+    static func color(for status: Status) -> Color { color(for: status.health.tone(worst: status.worst)) }
+    static func color(for state: SourceState) -> Color { color(for: state.tone) }
 
     /// The full-color mark for the status item, as in the product concept. Not a template, so macOS
     /// leaves its colors alone; Iris and Violet read on both light and dark menu bars.

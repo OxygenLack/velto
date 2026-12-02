@@ -17,22 +17,21 @@ public enum Render {
         public func success(_ t: String) -> String { paint(t, "38;2;110;191;165") }
         public func info(_ t: String) -> String { paint(t, "38;2;120;166;216") }
 
-        public func severity(_ s: Severity, _ t: String) -> String {
-            switch s {
+        public func tone(_ tone: Tone, _ t: String) -> String {
+            switch tone {
             case .critical: critical(t)
             case .warning: warning(t)
             case .info: info(t)
-            case .none: muted(t)
+            case .success: success(t)
+            case .muted: muted(t)
             }
         }
 
+        public func severity(_ s: Severity, _ t: String) -> String { tone(s.tone, t) }
+
         public func health(_ status: Status, _ t: String) -> String {
-            switch status.health {
-            case .healthy: success(t)
-            case .firing, .partial: status.worst == .critical || status.worst == .none ? critical(t) : severity(status.worst, t)
-            case .stale, .offline, .unavailable: warning(t)
-            case .loading, .unconfigured, .paused: muted(t)
-            }
+            // "? unavailable" is a warning on the terminal, where it means the app isn't running.
+            status.health == .unavailable ? warning(t) : tone(status.health.tone(worst: status.worst), t)
         }
     }
 
@@ -56,16 +55,24 @@ public enum Render {
         }
         for (group, alerts) in shown {
             out += "\n  " + style.bold(group.name) + "  "
-            if let reason = group.pausedReason {
+            // Counts come from the whole source, not the filtered rows: a filter narrows the list, not the state.
+            let state = SourceState(snapshot: group, now: now)
+            func snoozedPart(_ n: Int) -> String { n > 0 ? style.muted(" · \(n) snoozed") : "" }
+            switch state {
+            case .paused(let reason):
                 out += style.muted("paused · \(reason)")
                 if !group.alerts.isEmpty { out += style.muted(" · cached from \(group.lastSuccess.map { Format.ago($0, now: now) } ?? "earlier")") }
-            } else if let error = group.error {
+            case .offline(let error):
                 out += style.warning("offline") + style.muted(" · \(error)")
                 if !group.alerts.isEmpty { out += style.muted(" · showing cached") }
-            } else {
-                let firing = alerts.filter { !$0.isSnoozed(now: now) }.count + group.breaches.count
-                out += firing == 0 ? style.success("0 firing") : style.critical("\(firing) firing")
-                if firing < alerts.count { out += style.muted(" · \(alerts.count - firing) snoozed") }
+            case let .firing(count, snoozed, worst):
+                out += style.severity(worst, "\(count) firing") + snoozedPart(snoozed)
+            case let .unverified(unknown, snoozed):
+                out += style.warning("0 firing") + style.muted(" · " + (unknown == 1 ? "1 check" : "\(unknown) checks") + " no data") + snoozedPart(snoozed)
+            case .clear(let snoozed):
+                out += style.success("0 firing") + snoozedPart(snoozed)
+            case .off, .incomplete, .unchecked:
+                out += style.muted(state.summary)
             }
             out += "\n"
             for row in grouped ? Grouping.group(alerts) : alerts.map({ AlertGroup(id: $0.id, name: $0.name, alerts: [$0]) }) {
@@ -184,6 +191,7 @@ public enum Render {
         let symbol: String = switch status.health {
         case .paused: "pause.circle"
         case .healthy: "checkmark.circle"
+        case .unverified: "questionmark.circle"
         case .firing, .partial: "flame"
         default: "exclamationmark.circle"
         }
@@ -194,7 +202,11 @@ public enum Render {
                 lines.append("\(clean(source.name)): paused · \(clean(reason)) | color=gray")
                 continue
             }
-            lines.append(source.error.map { "\(clean(source.name)): offline · \(clean($0)) | color=#E8AD61" } ?? "\(clean(source.name)): \(source.attention(now: now)) firing")
+            if case .offline(let error) = SourceState(snapshot: source, now: now) {
+                lines.append("\(clean(source.name)): offline · \(clean(error)) | color=#E8AD61")
+            } else {
+                lines.append("\(clean(source.name)): \(SourceState(snapshot: source, now: now).summary)")
+            }
             for alert in source.alerts {
                 if let until = alert.snoozedUntil, alert.isSnoozed(now: now) {
                     lines.append("◌ \(clean(alert.name))  snoozed until \(Format.clock(until)) | color=gray trim=false")

@@ -15,6 +15,8 @@ public enum Health: String, Codable, Sendable {
     /// Some sources failed, others answered.
     case partial
     case firing
+    /// Nothing firing, but a check returned no data or failed: never shown as healthy.
+    case unverified
     case healthy
     /// Every source is paused by its network condition, e.g. off the VPN.
     case paused
@@ -61,6 +63,7 @@ public struct Status: Equatable, Sendable {
         else if offline == active.count { health = .offline }
         else if offline > 0 { health = .partial }
         else if firing > 0 { health = .firing }
+        else if unknownChecks > 0 { health = .unverified }
         else { health = .healthy }
     }
 
@@ -74,6 +77,7 @@ public struct Status: Equatable, Sendable {
         case .offline: "! offline"
         case .partial: "\(firing) firing · \(offline) offline"
         case .firing: "\(firing) firing"
+        case .unverified: "? \(unknownChecks == 1 ? "1 check" : "\(unknownChecks) checks") no data"
         case .healthy: "All clear"
         case .paused: "Paused"
         }
@@ -82,7 +86,7 @@ public struct Status: Equatable, Sendable {
     /// The menu-bar text next to the mark. Empty when healthy: the tool should feel invisible then.
     public var compact: String {
         switch health {
-        case .unavailable, .stale: "?"
+        case .unavailable, .stale, .unverified: "?"
         case .unconfigured, .healthy: ""
         case .loading: "…"
         case .offline: "!"
@@ -105,13 +109,120 @@ public struct Status: Equatable, Sendable {
         if let checkedAt { parts.append(health == .stale ? "Showing cached alerts · last checked \(Format.ago(checkedAt, now: now))" : "Last checked \(Format.ago(checkedAt, now: now))") }
         if offline > 0 {
             parts.append(offline == 1 ? "1 source unreachable" : "\(offline) sources unreachable")
-        } else if health != .stale {
+        } else if health != .stale && health != .unverified {
             parts.append(sources == 1 ? "1 source healthy" : "\(sources) sources healthy")
         }
         if paused > 0 { parts.append("\(paused) paused") }
         if snoozed > 0 { parts.append("\(snoozed) snoozed") }
         if unknownChecks > 0 { parts.append(unknownChecks == 1 ? "1 check no data" : "\(unknownChecks) checks no data") }
         return parts.joined(separator: " · ")
+    }
+}
+
+/// The colour family a state is drawn in. Each surface maps it to its own palette.
+public enum Tone: Sendable {
+    case critical, warning, info, success, muted
+}
+
+extension Severity {
+    /// A firing alert without a severity is still firing: it reads as critical, never as grey.
+    public var tone: Tone {
+        switch self {
+        case .critical, .none: .critical
+        case .warning: .warning
+        case .info: .info
+        }
+    }
+}
+
+extension Health {
+    /// `worst` is the worst firing severity, for `.firing` and `.partial`.
+    public func tone(worst: Severity) -> Tone {
+        switch self {
+        case .healthy: .success
+        case .firing, .partial: worst.tone
+        case .stale, .offline, .unverified: .warning
+        case .loading, .unconfigured, .unavailable, .paused: .muted
+        }
+    }
+}
+
+/// How one source stands right now. The one derivation behind the menu, the main window, the CLI,
+/// xbar and `velto doctor`, so none of them shows "0 firing" or "ok" for a source nobody has checked.
+public enum SourceState: Equatable, Sendable {
+    /// Switched off in Settings.
+    case off
+    /// Missing what it needs to be checked; carries the kind's hint, e.g. "Needs a URL".
+    case incomplete(String)
+    /// Configured but not checked yet.
+    case unchecked
+    /// The network condition is unmet; carries the reason, e.g. "VPN required".
+    case paused(String)
+    /// The last check failed; carries the error.
+    case offline(String)
+    /// Unsnoozed alerts plus breached checks, the snoozed alerts beside them, and the worst severity.
+    case firing(count: Int, snoozed: Int, worst: Severity)
+    /// Nothing firing, but some checks returned no data or failed.
+    case unverified(unknown: Int, snoozed: Int)
+    /// Checked, nothing firing, every check answered.
+    case clear(snoozed: Int)
+
+    /// `source` is the configured source when the caller has it (off and incomplete come from there);
+    /// readers of the snapshot alone pass nil.
+    public init(source: Source? = nil, snapshot: SourceSnapshot?, now: Date = Date()) {
+        if let source {
+            if !source.enabled { self = .off; return }
+            if !source.isComplete { self = .incomplete(source.kind.incompleteHint); return }
+        }
+        guard let snapshot else { self = .unchecked; return }
+        if let reason = snapshot.pausedReason { self = .paused(reason); return }
+        guard snapshot.lastAttempt != nil else { self = .unchecked; return }
+        if let error = snapshot.error { self = .offline(error); return }
+        let count = snapshot.attention(now: now)
+        let snoozed = snapshot.alerts.count - snapshot.firing(now: now).count
+        let unknown = snapshot.checks.filter { $0.state == .unknown }.count
+        if count > 0 { self = .firing(count: count, snoozed: snoozed, worst: snapshot.worst(now: now)) }
+        else if unknown > 0 { self = .unverified(unknown: unknown, snoozed: snoozed) }
+        else { self = .clear(snoozed: snoozed) }
+    }
+
+    public var tone: Tone {
+        switch self {
+        case .off, .incomplete, .unchecked, .paused: .muted
+        case .offline, .unverified: .warning
+        case .firing(_, _, let worst): worst.tone
+        case .clear: .success
+        }
+    }
+
+    /// Unsnoozed alerts plus breached checks; 0 unless firing.
+    public var firing: Int {
+        if case .firing(let count, _, _) = self { return count }
+        return 0
+    }
+
+    /// Whether the source answered its last check, so its counts are current.
+    public var isChecked: Bool {
+        switch self {
+        case .firing, .unverified, .clear: true
+        default: false
+        }
+    }
+
+    /// The terse line for the terminal and xbar: "off", "not checked yet", "paused · VPN required",
+    /// "offline", "2 firing · 1 snoozed", "1 check no data", "ok".
+    public var summary: String {
+        func snoozedPart(_ n: Int) -> String { n > 0 ? " · \(n) snoozed" : "" }
+        switch self {
+        case .off: return "off"
+        case .incomplete(let hint): return hint.lowercased()
+        case .unchecked: return "not checked yet"
+        case .paused(let reason): return "paused · \(reason)"
+        case .offline: return "offline"
+        case let .firing(count, snoozed, _): return "\(count) firing" + snoozedPart(snoozed)
+        case let .unverified(unknown, snoozed): return (unknown == 1 ? "1 check" : "\(unknown) checks") + " no data" + snoozedPart(snoozed)
+        case .clear(let snoozed): return "ok" + snoozedPart(snoozed)
+        }
     }
 }
 

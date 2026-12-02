@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import Testing
 @testable import VeltoCore
 
@@ -17,6 +18,28 @@ extension VeltoHome {
                 #expect(mode == 0o600, "owner-only config")
                 #expect(try Store.decoder.decode(Config.self, from: Data(#"{"sources":[{"url":"https://x"}]}"#.utf8)).sources[0].kind == .prometheus, "sparse config loads")
             }
+        }
+
+        @Test("Failed writes are reported, not swallowed (#20)") func writeFailures() throws {
+            try VeltoHome.withTemporaryHome {
+                try Store.save(Config())
+                #expect(Store.unwritable().isEmpty, "a fresh folder is writable")
+                try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: Store.directory.path)
+                defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: Store.directory.path) }
+                var thrown: Error?
+                do { try Store.save(Config(refreshSeconds: 60)) } catch { thrown = error }
+                let error = try #require(thrown, "save to an unwritable folder throws")
+                #expect(Store.writeFailure(error, file: "config.json") == "write failed: config.json (errno 13)", "names the file and errno")
+                #expect(Store.unwritable() == [Store.directory.lastPathComponent], "doctor sees the folder")
+            }
+        }
+
+        @Test("Keychain status: not found is allowed only where asked (#20)") func keychainStatus() throws {
+            #expect(throws: Never.self) { try KeychainError.check(errSecSuccess) }
+            #expect(throws: Never.self) { try KeychainError.check(errSecItemNotFound, allowing: [errSecItemNotFound]) }
+            #expect(throws: KeychainError(status: errSecItemNotFound)) { try KeychainError.check(errSecItemNotFound) }
+            #expect(throws: KeychainError(status: errSecInteractionNotAllowed)) { try KeychainError.check(errSecInteractionNotAllowed) }
+            #expect(KeychainError(status: errSecAuthFailed).errorDescription?.hasSuffix("(OSStatus -25293)") == true, "message carries the status")
         }
 
         @Test("Pulse TOML import") func pulseImport() {

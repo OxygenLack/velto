@@ -3,6 +3,15 @@ import Testing
 @testable import VeltoCore
 
 @Suite struct AlertingTests {
+    @Test("Severity top spellings (#36)") func severitySpellings() {
+        for label in ["p0", "0", "sev0", "sev1", "SEV2", "S1", "s0", "major", "disaster", "urgent", "P1"] {
+            #expect(Severity(label: label) == .critical, "\(label) pages")
+        }
+        for label in ["minor", "sev3", "S3", "p3"] { #expect(Severity(label: label) == .warning, "\(label) warns") }
+        for label in ["sev4", "sev5", "debug", "p5"] { #expect(Severity(label: label) == .info, "\(label) informs") }
+        #expect(Severity(label: "foo") == .warning && Severity(label: "sev") == .warning && Severity(label: "severe") == .warning, "unknown stays warning")
+    }
+
     @Test("Alertmanager URLs and silences") func alertmanager() throws {
         let am = Source(kind: .alertmanager, url: "https://am.example.com/", orgID: "team-a")
         #expect(am.alertsURL()?.absoluteString == "https://am.example.com/api/v2/alerts?active=true&silenced=false&inhibited=false", "alertmanager url")
@@ -79,7 +88,11 @@ import Testing
         let withChecks = Status(snapshot: snapshot([ok(prod).with(checks: [breach, unknown, Check(id: "o", name: "OK", display: "1", state: .ok)])]), now: now)
         #expect(withChecks.firing == 1 && withChecks.worst == .critical && withChecks.health == .firing, "breached check counts, unknown does not")
         #expect(withChecks.detail(now: now) == "Last checked 10s ago · 1 source healthy · 1 check no data", "no data in detail")
-        #expect(Status(snapshot: snapshot([ok(prod).with(checks: [unknown])]), now: now).health == .healthy, "unknown alone is not firing")
+        let unverified = Status(snapshot: snapshot([ok(prod).with(checks: [unknown])]), now: now)
+        #expect(unverified.health == .unverified && unverified.firing == 0 && unverified.compact == "?", "unknown alone is neither firing nor healthy (#114)")
+        #expect(unverified.headline == "? 1 check no data" && !unverified.detail(now: now).contains("healthy"), "unverified never reads healthy")
+        #expect(Render.waybar(snapshot([ok(prod).with(checks: [unknown])]), now: now).contains(#""class":"unverified""#), "waybar class")
+        #expect(Status(snapshot: snapshot([failed(lab), ok(prod).with(checks: [unknown])]), now: now).health == .partial, "offline outranks unverified")
 
         let previous = ok(prod).with(checks: [breach])
         let failedCheck = SnapshotMerge.merge(previous: previous, result: Result<SourceResult, Error>.failure(FetchError.http(502)), now: now)

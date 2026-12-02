@@ -171,9 +171,11 @@ public enum Backup {
     /// Sources from a backup that aren't configured yet, matched by id and by kind plus URL. Accepts a
     /// backup file or a whole config.json. Sources that `needsReview` come back disabled.
     public static func sources(from data: Data, existing: [Source]) throws -> [Source] {
-        let decoded: [Source]
+        var decoded: [Source]
         if let file = try? Store.decoder.decode(File.self, from: data) { decoded = file.sources }
         else { decoded = try Store.decoder.decode(Config.self, from: data).sources }
+        // Same rules as a source saved from the CLI, so a hand-edited backup can't bring in foreign settings.
+        decoded = decoded.map { $0.normalized() }
         var ids = Set(existing.map(\.id))
         var endpoints = Set(existing.filter { !$0.url.isEmpty }.map { "\($0.kind.rawValue) \($0.url) \($0.orgID)" })
         return decoded.filter { source in

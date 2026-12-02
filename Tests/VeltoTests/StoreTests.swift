@@ -84,6 +84,28 @@ extension VeltoHome {
             ])
         }
 
+        @Test("#57: a # inside a literal string or after an escaped quote is not a comment") func pulseImportQuotedHash() {
+            let result = PulseImport(toml: #"""
+            [[sources]]
+            name = "literal"
+            kind = "prometheus"
+            url = "https://a.example.com"
+            bearer_token = 'ab#cd'
+
+            [[sources]]
+            name = "escaped"
+            kind = "prometheus"
+            url = "https://b.example.com"
+            username = 'me'
+            password = "a\"#b" # c
+            """#)
+            let sources = result.config.sources
+            #expect(sources.count == 2)
+            #expect(sources.first.flatMap { result.secrets[$0.id] } == "ab#cd")
+            #expect(sources.last.flatMap { result.secrets[$0.id] } == "a\"#b")
+            #expect(result.notes.isEmpty)
+        }
+
         @Test("Pulse imports seven sources and names each setting left behind") func pulseForkImport() throws {
             let result = PulseImport(toml: #"""
             interval_secs = 60

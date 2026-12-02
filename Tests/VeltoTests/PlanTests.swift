@@ -215,6 +215,27 @@ import Testing
 }
 
 extension PlanTests {
+
+    @Test("An idle session's older statusline numbers don't replace newer ones (#54)") func statuslineKeepsHigher() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("velto-run-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let usageURL = dir.appendingPathComponent("claude-usage.json")
+        let observed = Date(timeIntervalSince1970: 1_796_000_000)
+        let saved = PlanUsage(windows: [PlanWindow(id: "five_hour", minutes: 300, usedPercent: 40, resetsAt: Date(timeIntervalSince1970: 1_796_051_936))],
+                              observedAt: observed)
+        try Store.writeData(Store.encoder.encode(saved), to: usageURL)
+
+        let idle = Data(#"{"rate_limits":{"five_hour":{"used_percentage":30,"resets_at":1796051936}}}"#.utf8)
+        #expect(await ClaudeStatusLine.run(stdin: idle, then: nil, usageURL: usageURL) == "Claude 5h 40%")
+        let kept = try Store.decoder.decode(PlanUsage.self, from: Data(contentsOf: usageURL))
+        #expect(kept.windows.map(\.usedPercent) == [40], "same window: the higher value stays")
+        #expect(kept.observedAt == observed, "older numbers don't count as a new observation")
+
+        let reset = Data(#"{"rate_limits":{"five_hour":{"used_percentage":5,"resets_at":1796070000}}}"#.utf8)
+        _ = await ClaudeStatusLine.run(stdin: reset, then: nil, usageURL: usageURL)
+        let next = try Store.decoder.decode(PlanUsage.self, from: Data(contentsOf: usageURL))
+        #expect(next.windows.map(\.usedPercent) == [5], "a new window replaces the old value")
+    }
     @Test("First launch opens Sources without adding one (#110)") func firstLaunch() {
         let config = Config()
         #expect(LaunchWindow.decide(config: config, hasImportNotes: false, hasConfigError: false) == .sources)

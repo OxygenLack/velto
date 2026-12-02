@@ -39,6 +39,18 @@ public enum ClaudeStatusLine {
         let saved = (try? Data(contentsOf: usageURL)).flatMap { try? Store.decoder.decode(PlanUsage.self, from: $0) }
         var usage = parse(stdin: stdin)
         if var fresh = usage {
+            // Each Claude Code session re-sends the numbers of its own last response, so an idle one can send
+            // older numbers than an active one saved. Within one window (same reset time) usage only grows:
+            // the higher value is the newer one, and stale numbers don't count as a fresh observation.
+            var stale = false
+            fresh.windows = fresh.windows.map { window in
+                guard let resetsAt = window.resetsAt,
+                      let old = saved?.windows.first(where: { $0.id == window.id && $0.resetsAt == resetsAt }),
+                      old.usedPercent > window.usedPercent else { return window }
+                stale = true
+                return old
+            }
+            if stale, let saved { fresh.observedAt = saved.observedAt }
             // A window Claude Code stopped sending (it drops one once it resets) keeps its last value;
             // the reset rule turns it to 0 % in the app.
             fresh.windows += (saved?.windows ?? []).filter { old in !fresh.windows.contains { $0.id == old.id } }

@@ -82,7 +82,7 @@ extension Source {
         if kind != .command { s.command = "" }
         if !kind.supportsExploreLinks { s.exploreURL = ""; s.exploreDatasource = ""; s.generatorBaseURL = "" }
         if kind.group != .ci { s.repos = [] }
-        if !kind.isPlan { s.planLimit = PlanUsage.defaultLimit }
+        if !kind.usesPlanLimit { s.planLimit = PlanUsage.defaultLimit }
         s.refreshSeconds = s.refreshSeconds.map { max(5, $0) }
         return s
     }

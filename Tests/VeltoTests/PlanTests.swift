@@ -224,3 +224,38 @@ extension PlanTests {
         #expect(LaunchWindow.decide(config: Config(sources: [prod]), hasImportNotes: true, hasConfigError: false) == .settings)
     }
 }
+
+@Suite struct LiteLLMTests {
+    @Test("LiteLLM /key/info budget") func parseKeyInfo() throws {
+        let limit = MetricSetting(true, warn: 70, crit: 90)
+        let info = Data(#"""
+        {"key":"sk-redacted","info":{"key_alias":"team-dev","spend":4.56,"max_budget":37.0,"budget_duration":"30d",
+         "budget_reset_at":"2027-01-01T00:00:00+00:00","models":[],"metadata":{}}}
+        """#.utf8)
+        let check = try LiteLLM.parse(info, settings: limit)
+        #expect(check.name == "team-dev" && check.display == "12 % · $4.56 / $37.00" && check.state == .ok)
+        #expect(check.gauge.map { abs($0 - 4.56 / 37) < 0.0001 } == true)
+        #expect(check.resetsAt == ISO8601DateFormatter().date(from: "2027-01-01T00:00:00Z"), "budget window end")
+
+        let warn = try LiteLLM.parse(Data(#"{"info":{"spend":30,"max_budget":40}}"#.utf8), settings: limit)
+        #expect(warn.name == "Key budget" && warn.state == .warn && warn.resetsAt == nil)
+        #expect(try LiteLLM.parse(Data(#"{"info":{"spend":39,"max_budget":40}}"#.utf8), settings: limit).state == .crit)
+        #expect(try LiteLLM.parse(Data(#"{"info":{"spend":39,"max_budget":40}}"#.utf8), settings: MetricSetting(false, warn: 70, crit: 90)).state == .ok,
+                "limits off only shows the bar")
+
+        let unlimited = try LiteLLM.parse(Data(#"{"info":{"spend":1.5,"max_budget":null}}"#.utf8), settings: limit)
+        #expect(unlimited.state == .unknown && unlimited.display == "no budget" && unlimited.value == nil, "no budget is not 0 %")
+        #expect(try LiteLLM.parse(Data(#"{"info":{"spend":0,"max_budget":0}}"#.utf8), settings: limit).state == .unknown)
+        #expect(throws: FetchError.unexpectedResponse) { try LiteLLM.parse(Data(#"{"detail":"Not found"}"#.utf8), settings: limit) }
+    }
+
+    @Test("LiteLLM source URL and limits") func source() {
+        let integration = SourceKind.litellm.integration
+        #expect(integration.normalize("litellm.example.com/ui/?page=keys") == "https://litellm.example.com")
+        #expect(integration.normalize("https://litellm.example.com/v1/chat/completions") == "https://litellm.example.com")
+        let source = Source(kind: .litellm, url: "https://litellm.example.com/", auth: .basic, planLimit: MetricSetting(true, warn: 70, crit: 90)).normalized()
+        #expect(integration.endpoint(for: source)?.absoluteString == "https://litellm.example.com/key/info")
+        #expect(source.auth == .bearer && source.planLimit.warn == 70, "bearer key, limit kept")
+        #expect(SourceKind.litellm.checksOnly && !SourceKind.litellm.isPlan && SourceKind.litellm.usesPlanLimit)
+    }
+}

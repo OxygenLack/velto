@@ -369,7 +369,7 @@ func sourceShow() {
         let m = source.thisMac
         rows.append(("metrics", "cpu \(m.cpu.text) · memory \(m.memory ? "on" : "off") · disk \(m.disk.text) · thermal \(m.thermal ? "on" : "off") · battery \(m.battery.text)"))
     }
-    if source.kind.isPlan { rows.append(("limits", source.planLimit.text)) }
+    if source.kind.usesPlanLimit { rows.append(("limits", source.planLimit.text)) }
     for (key, value) in rows { print("\(style.muted(key.padding(toLength: 10, withPad: " ", startingAt: 0))) \(value)") }
 }
 
@@ -495,12 +495,12 @@ func applySourceOptions(_ source: inout Source) {
         }
         source.queries.append(pinned)
     } else if warn != nil || crit != nil {
-        guard source.kind.isPlan else { fail("--warn and --crit go with --query, or with a ChatGPT or Claude plan source") }
+        guard source.kind.usesPlanLimit else { fail("--warn and --crit go with --query, or with a ChatGPT, Claude plan or LiteLLM source") }
         if let warn { source.planLimit.warn = warn }
         if let crit { source.planLimit.crit = crit }
     }
     if let limits {
-        guard source.kind.isPlan else { fail("--limits is for ChatGPT and Claude plan sources") }
+        guard source.kind.usesPlanLimit else { fail("--limits is for ChatGPT plan, Claude plan and LiteLLM sources") }
         source.planLimit.enabled = onOff(limits, "--limits")
     }
 }
@@ -681,5 +681,5 @@ Options:
   --query PROMQL [--query-name NAME] [--unit percent|bytes|seconds|days] [--below] [--warn N] [--crit N]
   --remove-query NAME  --watch-targets on|off                 Prometheus and Mimir
   --metric cpu|disk|battery=on|off|WARN/CRIT  --metric memory|thermal=on|off   This Mac
-  --warn N --crit N --limits on|off                           ChatGPT and Claude plans (% used)
+  --warn N --crit N --limits on|off                           ChatGPT and Claude plans, LiteLLM (% used)
 """

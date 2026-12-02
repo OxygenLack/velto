@@ -28,6 +28,7 @@ struct SourceEditor: View {
         switch source.kind {
         case .chatGPTPlan: "Reads Codex's local session logs. Updates while Codex runs; chatgpt.com usage shows up after the next Codex session."
         case .claudePlan: "Updates with every Claude Code response; claude.ai usage shows up after the next one."
+        case .litellm: "The key's spend as a share of its max_budget, from /key/info."
         default: nil
         }
     }
@@ -123,9 +124,9 @@ struct SourceEditor: View {
 
             if source.kind == .claudePlan { ClaudeStatusLineSection() }
 
-            if source.kind.isPlan {
+            if source.kind.usesPlanLimit {
                 GlassSection(title: "Limits", footer: planFooter) {
-                    MetricRow(label: "Each window", detail: "Bad above, in %", setting: $source.planLimit)
+                    MetricRow(label: source.kind.isPlan ? "Each window" : "Budget used", detail: "Bad above, in %", setting: $source.planLimit)
                 }
             }
 

@@ -120,6 +120,7 @@ extension SourceKind {
         case .chatGPTPlan: ChatGPTPlan()
         case .claudePlan: ClaudePlan()
         case .command: Command()
+        case .litellm: LiteLLM()
         }
     }
 

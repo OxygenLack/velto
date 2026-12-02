@@ -54,7 +54,7 @@ import Testing
     }
 
     @Test("Command kind, config and trust rules") func kind() throws {
-        #expect(SourceKind.allCases.last == .command && SourceKind.command.rawValue == "command", "appended kind")
+        #expect(Array(SourceKind.allCases.suffix(2)) == [.command, .litellm] && SourceKind.command.rawValue == "command", "appended kinds")
         #expect(SourceKind.command.group == .local && !SourceKind.command.needsURL && SourceKind.command.authMethods.isEmpty
               && !SourceKind.command.checksOnly, "command kind")
         #expect(!Source(kind: .command).isComplete && Source(kind: .command, command: "echo 1").isComplete, "needs a command")

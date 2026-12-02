@@ -2,10 +2,12 @@ import Foundation
 
 public enum SourceKind: String, Codable, CaseIterable, Sendable {
     // New kinds go at the end: the raw values are what config.json stores.
-    case prometheus, mimir, grafana, alertmanager, probes, thisMac, statuspage, uptimeKuma, gatus, healthchecks, pagerduty, docker, githubActions, gitlab, loki, chatGPTPlan, claudePlan, command
+    case prometheus, mimir, grafana, alertmanager, probes, thisMac, statuspage, uptimeKuma, gatus, healthchecks, pagerduty, docker, githubActions, gitlab, loki, chatGPTPlan, claudePlan, command, litellm
 
     /// AI subscription limits: one warn/crit setting for every window.
     public var isPlan: Bool { self == .chatGPTPlan || self == .claudePlan }
+    /// Kinds whose checks are a share of a limit, set with `planLimit`: the plans and a LiteLLM key budget.
+    public var usesPlanLimit: Bool { isPlan || self == .litellm }
 }
 
 public enum AuthMethod: String, Codable, CaseIterable, Sendable {

@@ -98,4 +98,36 @@ import Testing
         let decoded = try? Store.decoder.decode(SourceSnapshot.self, from: Data(#"{"id":"\#(UUID().uuidString)","name":"x"}"#.utf8))
         #expect(decoded?.count == nil && decoded?.unlisted == 0, "old snapshot decodes")
     }
+
+    @Test("Availability command: exit 0 is available; a failure or timeout pauses") func availability() async throws {
+        #expect(await NetworkCondition.commandSucceeds("true"), "exit 0")
+        #expect(await !NetworkCondition.commandSucceeds("exit 3"), "non-zero exit")
+        #expect(await !NetworkCondition.commandSucceeds("sleep 5", timeout: 1), "timeout")
+        #expect(await !NetworkCondition.commandSucceeds("  "), "empty command")
+        #expect(NetworkCondition.commandTimeout == 10)
+
+        #expect(NetworkCondition.command(run: "pgrep -q openconnect", label: "corp VPN").pausedReason == "Not available: corp VPN", "label")
+        #expect(NetworkCondition.command(run: "~/bin/vpn-up.sh --quiet").pausedReason == "Not available: vpn-up.sh", "command name without a label")
+
+        // Configs written before the command condition decode unchanged.
+        let vpn = try Store.decoder.decode(Source.self, from: Data(#"{"url":"https://x","requires":{"vpn":{}}}"#.utf8))
+        #expect(vpn.requires == .vpn, "old vpn config")
+        let host = try Store.decoder.decode(Source.self, from: Data(#"{"url":"https://x","requires":{"resolves":{"host":"prom.corp"}}}"#.utf8))
+        #expect(host.requires == .resolves(host: "prom.corp"), "old resolves config")
+        let gated = try Store.decoder.decode(Source.self, from: Data(#"{"url":"https://x","requires":{"command":{"run":"true"}}}"#.utf8))
+        #expect(gated.requires == .command(run: "true"), "label is optional")
+
+        // --requires
+        #expect(Parse.condition("command: pgrep -q openconnect") == .some(.command(run: "pgrep -q openconnect")), "command: prefix keeps case")
+        #expect(Parse.condition("command:new", current: .command(run: "old", label: "corp VPN")) == .some(.command(run: "new", label: "corp VPN")), "label kept")
+        #expect(Parse.condition("command:") == nil, "empty command")
+        #expect(Parse.condition("vpn") == .some(.vpn) && Parse.condition("none") == .some(nil), "other values unchanged")
+        #expect(Parse.condition("prom.corp:9090") == .some(.resolves(host: "prom.corp")), "host")
+
+        // Same guards as a token command: it runs on this Mac.
+        let source = Source(url: "https://x", requires: .command(run: "pgrep -q openconnect"))
+        #expect(Backup.needsReview(source), "imported availability commands are reviewed")
+        #expect(Control.needsConfirmation(source, old: nil, hasSecret: false)?.contains("pgrep -q openconnect") == true, "a new availability command asks first")
+        #expect(Control.needsConfirmation(source, old: source, hasSecret: false) == nil, "an unchanged one doesn't")
+    }
 }

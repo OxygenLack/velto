@@ -20,6 +20,7 @@ final class NetworkGate {
         switch condition {
         case .vpn: vpnIsUp()
         case .resolves(let host): await resolves(NetworkCondition.hostName(host))
+        case .command(let run, _): await NetworkCondition.commandSucceeds(run)
         }
     }
 

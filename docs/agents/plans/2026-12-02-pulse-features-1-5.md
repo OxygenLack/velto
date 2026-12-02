@@ -84,15 +84,15 @@ Dependencies: None
 Dependencies: Phase 1 (shared shell and timeout helpers)
 
 **Tasks**:
-- [ ] Add `NetworkCondition.command(String)`, decoding old configs unchanged
-- [ ] Evaluate it in `NetworkGate.satisfied` via `Shell.execute`, 10 s timeout; exit 0 means available
-- [ ] Paused reason `Not available: <label>`; add optional label field
-- [ ] CLI `--requires command:<cmd>`; third option in the editor's "Only check when" picker
-- [ ] Tests: exit 0, non-zero, timeout, old-config decode
+- [x] Add `NetworkCondition.command(String)`, decoding old configs unchanged
+- [x] Evaluate it in `NetworkGate.satisfied` via `Shell.execute`, 10 s timeout; exit 0 means available
+- [x] Paused reason `Not available: <label>`; add optional label field
+- [x] CLI `--requires command:<cmd>`; third option in the editor's "Only check when" picker
+- [x] Tests: exit 0, non-zero, timeout, old-config decode
 
 **Automated Verification**:
-- [ ] `swift build` passes
-- [ ] `swift test` passes
+- [x] `swift build` passes
+- [x] `swift test` passes
 
 ### Phase 3: Per-source menu bar counting
 
@@ -150,6 +150,9 @@ During implementation, document user feedback, problems, and decisions here.
 - Phase 1: errors are mapped in `Command.result` (pure) rather than `Shell.run`, so the message names the script (`tickets.sh: exit 2 · rate limited`) and not the PATH prefix. Item links other than http(s) are dropped.
 - Phase 1: a command source gets the same guards as a token command: `Control.needsConfirmation` asks before a new or changed command is saved from the terminal, and `Backup.needsReview` imports it switched off.
 - No issue is closed by Phase 1 alone; #1 covers features 1 to 9.
+- Phase 2: the case is `NetworkCondition.command(run:label:)`, stored as `{"command":{"run":"…","label":"…"}}`; `label` is optional and the paused reason falls back to the command name. The check lives in core (`NetworkCondition.commandSucceeds`, PATH prefix shared with the command source) so tests cover it; `NetworkGate` calls it.
+- Phase 2: an availability command gets the token-command guards: `Control.needsConfirmation` asks before a new or changed one is saved from the terminal, and `Backup.needsReview` imports it switched off.
+- Phase 2: the CLI sets the command with `--requires command:CMD` and keeps an existing label; the label is set in the editor or with `velto source apply` JSON (no new CLI flag). No issue is closed by Phase 2 alone.
 
 ## References
 

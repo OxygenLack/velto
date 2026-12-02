@@ -176,12 +176,34 @@ public enum NetworkCondition: Codable, Hashable, Sendable {
     case vpn
     /// This host name resolves: the most reliable "on the corporate network" test with split DNS.
     case resolves(host: String)
+    /// This shell command exits 0 within 10 s, e.g. a check that a tunnel or a login is up. `label` names
+    /// what is missing when it fails: "Not available: corp VPN".
+    case command(run: String, label: String? = nil)
 
     public var pausedReason: String {
         switch self {
         case .vpn: "VPN required"
         case .resolves(let host): "needs \(Self.hostName(host))"
+        case .command(let run, let label):
+            "Not available: " + (label?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty ?? Shell.commandName([run.trimmingCharacters(in: .whitespaces)]).nonEmpty ?? "command")
         }
+    }
+
+    /// The command an availability condition runs, or nil for the network conditions.
+    public var command: String? {
+        if case .command(let run, _) = self { return run.trimmingCharacters(in: .whitespacesAndNewlines) }
+        return nil
+    }
+
+    public static let commandTimeout: TimeInterval = 10
+
+    /// Runs an availability command in the login shell: available when it exits 0 within the timeout.
+    /// A missing command, a non-zero exit or a timeout all mean "not available", so the source pauses.
+    public static func commandSucceeds(_ command: String, timeout: TimeInterval = commandTimeout) async -> Bool {
+        let command = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !command.isEmpty,
+              let output = try? await Shell.execute([Command.pathPrefix + command], loginShell: true, timeout: timeout) else { return false }
+        return !output.timedOut && output.status == 0
     }
 
     /// Accepts a bare host or a pasted URL.

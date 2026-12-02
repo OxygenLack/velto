@@ -167,6 +167,7 @@ public enum Backup {
     public static func needsReview(_ source: Source) -> Bool {
         (source.auth == .command && !source.tokenCommand.trimmingCharacters(in: .whitespaces).isEmpty) || source.skipTLSVerify
             || (source.kind == .command && !source.command.trimmingCharacters(in: .whitespaces).isEmpty)
+            || source.requires?.command?.isEmpty == false
     }
 
     /// Sources from a backup that aren't configured yet, matched by id and by kind plus URL. Accepts a

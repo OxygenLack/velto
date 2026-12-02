@@ -185,7 +185,7 @@ import Testing
         #expect(Status(snapshot: snapshot([SourceSnapshot(source: prod), paused(lab)]), now: now).health == .loading, "loading ignores paused sources")
         #expect(Status(snapshot: snapshot([failed(prod), paused(lab)]), now: now).health == .offline, "offline counts active sources only")
 
-        for condition in [NetworkCondition.vpn, .resolves(host: "prom.corp")] {
+        for condition in [NetworkCondition.vpn, .resolves(host: "prom.corp"), .command(run: "pgrep -q openconnect", label: "corp VPN"), .command(run: "true")] {
             var source = prod; source.requires = condition
             let data = try Store.encoder.encode(source)
             #expect(try Store.decoder.decode(Source.self, from: data).requires == condition, "network condition round-trips")

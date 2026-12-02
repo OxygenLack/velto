@@ -212,11 +212,11 @@ Velto needs two fresh successful polls after startup, sleep, a failed poll, or a
 - **Check interval:** each source's editor has **Check every**: Default (the interval in Settings → General) or its own, from 15 seconds to 1 hour. Check a CI repo or a status page every 15 minutes and a probe every 15 seconds. **Check Now** always checks every source.
 - **Duplicate** a source (editor header or right-click) for another tenant or environment; the stored token is copied too.
 - **Reorder** with Move Up and Move Down in the right-click menu. The order applies to the menu and `velto alerts`.
-- **Backup:** Settings → Backup exports sources as JSON and imports them on another Mac. Tokens and passwords stay in the Keychain and aren't exported; an import skips sources you already have and also accepts a `config.json`. Imported sources with a token command, a command source's command or **Skip TLS verification** are added switched off: check the command or setting in their editor, then turn them on.
+- **Backup:** Settings → Backup exports sources as JSON and imports them on another Mac. Tokens and passwords stay in the Keychain and aren't exported; an import skips sources you already have and also accepts a `config.json`. Imported sources with a token command, a command source's command, an availability command or **Skip TLS verification** are added switched off: check the command or setting in their editor, then turn them on.
 
 ## Work and home
 
-A source can be set to check only on the corporate network (Source → Only check when): **Connected to a VPN** (any utun, ppp or ipsec tunnel with a routable address) or **This host resolves** (an internal name, the most reliable test with split DNS). When the condition isn't met, the source shows `Paused · VPN required`: it isn't polled, isn't counted as offline, and its cached alerts aren't counted or shown as current. Velto re-checks within seconds when the network changes.
+A source can be set to check only on the corporate network (Source → Only check when): **Connected to a VPN** (any utun, ppp or ipsec tunnel with a routable address), **This host resolves** (an internal name, the most reliable test with split DNS) or **This command succeeds** (a shell command that exits 0 within 10 s, run in your login shell before each check; give it a label, and the paused source shows `Not available: <label>`). When the condition isn't met, the source shows `Paused · VPN required`: it isn't polled, isn't counted as offline, and its cached alerts aren't counted or shown as current. Velto re-checks within seconds when the network changes.
 
 ## History and flapping
 
@@ -301,6 +301,7 @@ velto source add mimir --url https://mimir.example.com --org team-a --auth beare
 velto source add githubactions --token-command 'gh auth token --hostname github.com' --repo owner/repo --repo owner/other@release
 velto source add probes --name Edge --probe http:https://example.com/health --probe tls:example.com
 velto source add command --name Tickets --command '~/bin/tickets.sh'
+velto source edit Prod --requires 'command:pgrep -q openconnect'   # vpn, a host, command:CMD or none
 velto source edit Prod --query 'count(up == 0) or vector(0)' --query-name 'Targets down' --crit 0
 velto source edit "This Mac" --metric cpu=80/95 --metric thermal=off
 velto source show Prod                        # its settings (--json for all of them)
@@ -309,7 +310,7 @@ velto source secret Prod                      # store a token, password or key (
 velto source disable Prod                     # enable, duplicate, move Prod up|down, remove Prod --yes
 ```
 
-**What the CLI may do.** `velto` talks to the app over a socket, `control.sock` in Velto's folder (`~/Library/Application Support/co.varell.velto`), that only your macOS user can open. Each request carries a token from `control.token` next to it, which the app writes anew at every launch, and the app checks the caller's user id. Anything running as your user can therefore use `velto`, just as it could edit `config.json`. To keep such a program from quietly running commands or redirecting secrets, the app asks before it carries out four kinds of request from the terminal: a new or changed token command or command source, a URL change to another host, scheme or port on a source with a stored secret, storing or deleting a secret (`velto source secret`, `--secret-stdin`), and `velto backup import`. The CLI prints `Confirm in Velto if it asks…` and waits up to 3 minutes. A URL change to another server deletes the source's stored secret, so it is never sent to the new host. The CLI and the app must be the same version.
+**What the CLI may do.** `velto` talks to the app over a socket, `control.sock` in Velto's folder (`~/Library/Application Support/co.varell.velto`), that only your macOS user can open. Each request carries a token from `control.token` next to it, which the app writes anew at every launch, and the app checks the caller's user id. Anything running as your user can therefore use `velto`, just as it could edit `config.json`. To keep such a program from quietly running commands or redirecting secrets, the app asks before it carries out four kinds of request from the terminal: a new or changed token command, command source or availability command, a URL change to another host, scheme or port on a source with a stored secret, storing or deleting a secret (`velto source secret`, `--secret-stdin`), and `velto backup import`. The CLI prints `Confirm in Velto if it asks…` and waits up to 3 minutes. A URL change to another server deletes the source's stored secret, so it is never sent to the new host. The CLI and the app must be the same version.
 
 `velto source help` lists every option. For anything without one, edit the JSON: `velto source show Prod --json > prod.json`, change it, then `velto source apply prod.json`.
 
@@ -362,5 +363,5 @@ Only one copy of the app runs at a time; opening a second one brings the running
 
 - If a source is offline, check its URL, credentials, and network access. Run `velto doctor` to see the last error for each source.
 - If Velto can't write its files or reach the Keychain, Settings shows **Velto couldn't save everything** with the file and error number, for example `write failed: config.json (errno 28)`. `velto doctor` lists files in Velto's folder that you can't write.
-- If a source is paused, check its VPN or DNS requirement under **Only check when**.
+- If a source is paused, check its VPN, DNS or command requirement under **Only check when**. An availability command must exit 0 within 10 s; run it in a terminal to see why it fails.
 - If the CLI says `? unavailable`, open Velto and run **Check Now** to create the first snapshot.

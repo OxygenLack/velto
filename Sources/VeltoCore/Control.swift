@@ -69,6 +69,9 @@ public enum Control {
         if source.kind == .command, !check.isEmpty, old?.kind != .command || old?.command != source.command {
             return "\(source.displayName) will run this command on this Mac with every check:\n\n\(check)"
         }
+        if let gate = source.requires?.command, !gate.isEmpty, old?.requires?.command != gate {
+            return "\(source.displayName) will run this command on this Mac before every check:\n\n\(gate)"
+        }
         if let old, hasSecret, Source.serverChanged(old, source) {
             let host = URL(string: URLText.withScheme(source.url))?.host ?? source.url
             return "\(old.displayName) will point at \(host). Its stored secret will be deleted, so it is never sent there."
@@ -111,6 +114,23 @@ public enum Parse {
         case "on", "true", "yes", "1": true
         case "off", "false", "no", "0": false
         default: nil
+        }
+    }
+
+    /// `--requires`: `vpn`, `none`, `command:CMD` or a host. `.some(nil)` is "always"; nil is an empty
+    /// command. A changed command keeps the label it had.
+    public static func condition(_ text: String, current: NetworkCondition? = nil) -> NetworkCondition?? {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.lowercased().hasPrefix("command:") {
+            let run = String(value.dropFirst("command:".count)).trimmingCharacters(in: .whitespaces)
+            guard !run.isEmpty else { return nil }
+            if case .command(_, let label)? = current { return .some(.command(run: run, label: label)) }
+            return .some(.command(run: run))
+        }
+        switch value.lowercased() {
+        case "none", "always": return .some(nil)
+        case "vpn": return .some(.vpn)
+        default: return .some(.resolves(host: NetworkCondition.hostName(value)))
         }
     }
 

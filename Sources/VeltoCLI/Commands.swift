@@ -348,7 +348,7 @@ func sourceShow() {
     }
     if source.skipTLSVerify { rows.append(("tls", "not verified")) }
     if !source.linkURL.isEmpty { rows.append(("link", source.linkURL)) }
-    if let requires = source.requires { rows.append(("only when", requires.pausedReason)) }
+    if let requires = source.requires { rows.append(("only when", requires.command.map { "\($0) exits 0 · \(requires.pausedReason)" } ?? requires.pausedReason)) }
     rows.append(("notify", source.notify.label))
     if !source.dockerContext.isEmpty { rows.append(("context", source.dockerContext)) }
     if !source.command.isEmpty { rows.append(("command", source.command)) }
@@ -410,11 +410,8 @@ func applySourceOptions(_ source: inout Source) {
     if let value = option("--skip-tls") { source.skipTLSVerify = onOff(value, "--skip-tls") }
     if let link = option("--link") { source.linkURL = link }
     if let requires = option("--requires") {
-        switch requires.lowercased() {
-        case "none", "always": source.requires = nil
-        case "vpn": source.requires = .vpn
-        default: source.requires = .resolves(host: NetworkCondition.hostName(requires))
-        }
+        guard let condition = Parse.condition(requires, current: source.requires) else { fail("--requires command: needs a command, e.g. command:'pgrep -q openconnect'") }
+        source.requires = condition
     }
     if let interval = option("--interval") {
         if interval.lowercased() == "default" { source.refreshSeconds = nil }
@@ -655,7 +652,7 @@ Options:
   --name NAME  --url URL  --org TENANT  --link URL
   --auth none|bearer|command|basic|api-key  --username USER  --token-command CMD
   --secret-stdin                         also store a secret read from stdin
-  --skip-tls on|off  --requires vpn|HOST|none  --interval default|15s|5m|1h  --notify all|critical|off
+  --skip-tls on|off  --requires vpn|HOST|command:CMD|none  --interval default|15s|5m|1h  --notify all|critical|off
   --context NAME                         Docker context
   --command CMD                          what a command source runs: prints a number or JSON items
   --repo OWNER/REPO[@BRANCH]  --remove-repo OWNER/REPO       CI sources

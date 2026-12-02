@@ -239,6 +239,7 @@ struct SourceEditor: View {
                         Text("Always").tag(0)
                         Text("Connected to a VPN").tag(1)
                         Text("This host resolves").tag(2)
+                        Text("This command succeeds").tag(3)
                     }
                     .labelsHidden()
                     .fixedSize()
@@ -247,6 +248,18 @@ struct SourceEditor: View {
                     GlassRow(label: "Host", detail: "Use an internal name that only resolves on the corporate network") {
                         TextField("", text: Binding(get: { host }, set: { source.requires = .resolves(host: $0) }),
                                   prompt: Text(URL(string: source.url)?.host ?? "internal.example.com"))
+                            .glassField().frame(width: 360)
+                    }
+                }
+                if case .command(let run, let label)? = source.requires {
+                    GlassRow(label: "Command", detail: "Runs in your login shell before each check; exit 0 within 10 s means available") {
+                        TextField("", text: Binding(get: { run }, set: { source.requires = .command(run: $0, label: label) }),
+                                  prompt: Text("pgrep -q openconnect"))
+                            .glassField().frame(width: 360)
+                    }
+                    GlassRow(label: "Label", detail: "Shown while paused: Not available: <label>") {
+                        TextField("", text: Binding(get: { label ?? "" }, set: { source.requires = .command(run: run, label: $0.isEmpty ? nil : $0) }),
+                                  prompt: Text("corp VPN"))
                             .glassField().frame(width: 360)
                     }
                 }
@@ -325,11 +338,12 @@ struct SourceEditor: View {
 
     private var conditionMode: Binding<Int> {
         Binding(get: {
-            switch source.requires { case nil: 0; case .vpn?: 1; case .resolves?: 2 }
+            switch source.requires { case nil: 0; case .vpn?: 1; case .resolves?: 2; case .command?: 3 }
         }, set: { mode in
             switch mode {
             case 1: source.requires = .vpn
             case 2: source.requires = .resolves(host: URL(string: source.url)?.host ?? "")
+            case 3: if source.requires?.command == nil { source.requires = .command(run: "") }
             default: source.requires = nil
             }
         })

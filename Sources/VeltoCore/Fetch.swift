@@ -214,12 +214,13 @@ public enum Fetcher {
         return data
     }
 
-    private static func message(for error: URLError) -> String {
+    static func message(for error: URLError) -> String {
         switch error.code {
         case .timedOut: "Timed out after 10s"
         case .cannotFindHost, .dnsLookupFailed: "Host not found · VPN?"
         case .cannotConnectToHost: "Connection refused"
         case .notConnectedToInternet: "No network connection"
+        case .appTransportSecurityRequiresSecureConnection: "Plain http:// blocked by macOS · use https://"
         case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot:
             "TLS certificate not trusted"
         default: error.localizedDescription

@@ -33,8 +33,17 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHumanReadableCopyright</key><string>Velto by Varell</string>
+  <key>NSAppTransportSecurity</key><dict>
+    <key>NSAllowsArbitraryLoads</key><true/>
+  </dict>
 </dict></plist>
 PLIST
+# Sources and probes are user-configured and may use plain http:// on a fully qualified name. Without
+# this key App Transport Security blocks them in the bundle only; `swift run` and tests never see it.
+if [ "$(plutil -extract NSAppTransportSecurity.NSAllowsArbitraryLoads raw "$APP/Contents/Info.plist")" != "true" ]; then
+  echo "Info.plist lacks NSAppTransportSecurity/NSAllowsArbitraryLoads" >&2
+  exit 1
+fi
 # Inside out: the helper first, then the app that seals it.
 codesign --force --sign - "$APP/Contents/Helpers/velto"
 codesign --force --sign - "$APP"

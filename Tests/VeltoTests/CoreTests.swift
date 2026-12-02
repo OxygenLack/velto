@@ -217,6 +217,12 @@ extension CoreTests {
         #expect(!Source(name: "", kind: .thisMac).isBlank)
         #expect(!prod.isBlank)
     }
+
+    @Test("A cleartext request blocked by ATS gets a short message (#81)") func atsMessage() {
+        let ats = Fetcher.message(for: URLError(.appTransportSecurityRequiresSecureConnection))
+        #expect(ats == "Plain http:// blocked by macOS · use https://")
+        #expect(ats != URLError(.appTransportSecurityRequiresSecureConnection).localizedDescription)
+    }
 }
 
 @Suite struct SanitizingTests {

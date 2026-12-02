@@ -398,6 +398,18 @@ extension IntegrationTests {
         }
     }
 
+    @Test("A cached default branch expires (#102)") func defaultBranchExpiry() async throws {
+        final class Clock: @unchecked Sendable { var now = Date(timeIntervalSince1970: 1_800_000_000) }
+        let clock = Clock()
+        let cache = DefaultBranchCache(now: { clock.now })
+        let source = Source(kind: .githubActions, url: "https://api.github.com", repos: ["o/r"])
+        #expect(try await cache.branch(source: source, path: "o/r") { "master" } == "master")
+        clock.now += DefaultBranchCache.lifetime - 60
+        #expect(try await cache.branch(source: source, path: "o/r") { "main" } == "master", "cached before expiry")
+        clock.now += 120
+        #expect(try await cache.branch(source: source, path: "o/r") { "main" } == "main", "the renamed branch after expiry")
+    }
+
     /// Reaches real hosts on the internet, so it only runs with `VELTO_NET=1 swift test`.
     @Test("Live probes and status page presets", .enabled(if: ProcessInfo.processInfo.environment["VELTO_NET"] != nil))
     func network() async {

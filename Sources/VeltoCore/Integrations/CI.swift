@@ -71,16 +71,21 @@ public protocol RepoHost: Integration {
     func repositories(_ source: Source, credentials: Credentials) async throws -> [RepoChoice]
 }
 
-/// Default branches, fetched once per app run per source and repo.
+/// Default branches per source and repo, re-read after `lifetime` so a renamed default branch is picked up
+/// while the app runs.
 public actor DefaultBranchCache {
     public static let shared = DefaultBranchCache()
-    private var branches: [String: String] = [:]
+    public static let lifetime: TimeInterval = 3600
+    private var branches: [String: (branch: String, fetched: Date)] = [:]
+    private let now: @Sendable () -> Date
+
+    init(now: @escaping @Sendable () -> Date = { Date() }) { self.now = now }
 
     func branch(source: Source, path: String, fetch: () async throws -> String) async throws -> String {
         let key = "\(source.id)|\(URLText.trimmed(source.url))|\(path)"
-        if let known = branches[key] { return known }
+        if let known = branches[key], now().timeIntervalSince(known.fetched) < Self.lifetime { return known.branch }
         let fetched = try await fetch()
-        branches[key] = fetched
+        branches[key] = (fetched, now())
         return fetched
     }
 

@@ -86,25 +86,28 @@ public struct PinnedQuery: Codable, Identifiable, Hashable, Sendable {
     public var displayName: String { name.isEmpty ? query : name }
 
     /// Strictly past a threshold is bad: "crit above 0" fires at 1, "crit below 7" fires at 6.9.
+    /// +Inf and -Inf (PromQL division by zero) are compared like any value; only NaN is no data.
     public func evaluate(_ value: Double?) -> (CheckState, String) {
-        guard let value, value.isFinite else { return (.unknown, "no data") }
+        guard let value, !value.isNaN else { return (.unknown, "no data") }
         func past(_ threshold: Double?) -> Bool {
             guard let threshold else { return false }
             return direction == .above ? value > threshold : value < threshold
         }
         let state: CheckState = past(crit) ? .crit : past(warn) ? .warn : .ok
-        return (state, unit.format(value))
+        return (state, value.isInfinite ? (value > 0 ? "+Inf" : "-Inf") : unit.format(value))
     }
 
-    /// The worst value of a vector by this query's direction: the highest when high is bad.
+    /// The worst value of a vector by this query's direction: the highest when high is bad. NaN is ignored,
+    /// infinities compete.
     public func worst(of values: [Double]) -> Double? {
-        let finite = values.filter(\.isFinite)
-        return direction == .above ? finite.max() : finite.min()
+        let numbers = values.filter { !$0.isNaN }
+        return direction == .above ? numbers.max() : numbers.min()
     }
 
+    /// An infinite value is not stored: the snapshot is JSON, which has no infinity.
     public func check(value: Double?) -> Check {
         let (state, display) = evaluate(value)
-        return Check(id: id.uuidString, name: displayName, value: value, display: display, state: state)
+        return Check(id: id.uuidString, name: displayName, value: value.flatMap { $0.isFinite ? $0 : nil }, display: display, state: state)
     }
 
     public func check(error: String) -> Check {

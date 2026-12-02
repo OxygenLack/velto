@@ -71,6 +71,11 @@ import Testing
         #expect(down.evaluate(0).0 == .ok && down.evaluate(1).0 == .crit, "above boundaries are strict")
         #expect(disk.evaluate(nil) == (.unknown, "no data") && disk.check(value: disk.worst(of: [])).state == .unknown, "empty result is no data, never green")
         #expect(PinnedQuery(query: "x").evaluate(3).0 == .ok, "no thresholds is ok")
+        let queue = PinnedQuery(name: "Backlog per consumer", query: "x", direction: .above, crit: 1000)
+        #expect(queue.worst(of: [1, .infinity]) == .infinity && queue.evaluate(.infinity) == (.crit, "+Inf"), "+Inf is the worst value and critical")
+        #expect(queue.worst(of: [.nan]) == nil && queue.check(value: queue.worst(of: [.nan])).display == "no data", "NaN alone is no data")
+        #expect(disk.worst(of: [11.5, -.infinity]) == -.infinity && disk.evaluate(-.infinity) == (.crit, "-Inf"), "-Inf is the worst value below")
+        #expect(queue.check(value: .infinity).value == nil && queue.check(value: .infinity).state == .crit, "infinity is not stored")
         #expect(down.check(error: "bad_data: x").state == .unknown && down.check(error: "e").message == "e", "query error is unknown with message")
 
         #expect(PinnedQuery.Unit.percent.format(11) == "11 %", "percent")

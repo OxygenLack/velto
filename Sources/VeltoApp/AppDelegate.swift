@@ -98,7 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         notifier.config = { [weak self] in self?.monitor.config ?? Config() }
         notifier.onOpen = { [weak self] id in self?.showMenu(on: .source(id)) }
         notifier.onPause = { [weak self] until in self?.monitor.pauseNotifications(until: until) }
-        notifier.onSnoozeAll = { [weak self] until in self?.monitor.snoozeAll(until: until) }
+        notifier.onSnoozeAll = { [weak self] items, until in self?.monitor.snooze(items, until: until) }
         notifier.onSnooze = { [weak self] sourceID, alertID, name, until in
             guard let self else { return }
             let alert = monitor.snapshot.sources.first { $0.id == sourceID }?.alerts.first { $0.id == alertID }

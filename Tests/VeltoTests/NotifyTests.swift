@@ -226,6 +226,15 @@ import Testing
         #expect(Reminders.due([source], last: &last, interval: 3600, now: at(10, 0)).map(\.alert.id) == [alert.id], "due at 10:00")
     }
 
+    @Test("#72: a summary notification carries exactly its alerts") func summaryItems() {
+        let items = [NotificationItem(sourceID: prod.id, alertID: critical.id, name: critical.name),
+                     NotificationItem(sourceID: lab.id, alertID: "x/y", name: "Name with · dot")]
+        let info: [AnyHashable: Any] = [NotificationItem.userInfoKey: NotificationItem.encode(items)]
+        #expect(NotificationItem.decode(info[NotificationItem.userInfoKey]) == items, "round trip through userInfo")
+        #expect(NotificationItem.decode(nil).isEmpty, "an older summary without items snoozes nothing")
+        #expect(NotificationItem.decode([["source": "not-a-uuid", "alert": "1"], ["alert": "2"]]).isEmpty, "malformed entries skipped")
+    }
+
     @Test("A reminder that came due while closed arrives on the first round") func dueWhileClosed() {
         var alert = critical; alert.firstSeen = at(7, 0)
         let source = ok(prod, [alert])

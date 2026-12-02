@@ -101,6 +101,33 @@ public enum Reminders {
     }
 }
 
+/// One alert a summary notification is about. The list rides in the notification's userInfo, so
+/// "Snooze All" snoozes exactly these alerts and not whatever fires when the button is clicked.
+public struct NotificationItem: Equatable, Sendable {
+    public var sourceID: UUID
+    public var alertID: String
+    public var name: String
+
+    public init(sourceID: UUID, alertID: String, name: String) {
+        self.sourceID = sourceID; self.alertID = alertID; self.name = name
+    }
+
+    public static let userInfoKey = "items"
+
+    /// Property-list form for `userInfo`.
+    public static func encode(_ items: [NotificationItem]) -> [[String: String]] {
+        items.map { ["source": $0.sourceID.uuidString, "alert": $0.alertID, "name": $0.name] }
+    }
+
+    /// The items back from `userInfo`; malformed entries are skipped.
+    public static func decode(_ value: Any?) -> [NotificationItem] {
+        (value as? [[String: String]] ?? []).compactMap { entry in
+            guard let source = entry["source"].flatMap(UUID.init(uuidString:)), let alert = entry["alert"] else { return nil }
+            return NotificationItem(sourceID: source, alertID: alert, name: entry["name"] ?? alert)
+        }
+    }
+}
+
 /// App bookkeeping that must survive a restart, in `state.json`. Kept out of `snapshot.json`, which is
 /// the CLI's read contract.
 public struct AppState: Codable, Equatable, Sendable {

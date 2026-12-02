@@ -11,8 +11,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     var onOpen: ((UUID) -> Void)?
     /// "Snooze" buttons on a notification: source id, alert id, alert name, until.
     var onSnooze: ((UUID, String, String, Date) -> Void)?
-    /// "Snooze All 1 Hour" on a batch notification.
-    var onSnoozeAll: ((Date) -> Void)?
+    /// "Snooze All 1 Hour" on a batch notification: the alerts that notification was about.
+    var onSnoozeAll: (([NotificationItem], Date) -> Void)?
     /// "Pause Notifications 1 Hour" on a batch notification.
     var onPause: ((Date) -> Void)?
     /// Read when posting, so sound follows Settings without being passed around.
@@ -93,6 +93,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         if due.count > 3 {
             let content = batch(title: "\(due.count) critical alerts still firing", due)
             content.categoryIdentifier = Self.batchCategory
+            if config().sound.plays(for: .critical) { content.sound = .default }
             add(content, id: "reminder-batch-\(UUID().uuidString)", in: center)
             return
         }
@@ -207,7 +208,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let shown = names.prefix(2).joined(separator: ", ") + (names.count > 2 ? " and \(names.count - 2) more" : "")
         content.subtitle = Array(Set(items.map(\.source.name))).sorted().joined(separator: ", ")
         content.body = shown
-        content.userInfo = ["source": items[0].source.id.uuidString]
+        let entries = items.map { NotificationItem(sourceID: $0.source.id, alertID: $0.alert.id, name: $0.alert.name) }
+        content.userInfo = ["source": items[0].source.id.uuidString, NotificationItem.userInfoKey: NotificationItem.encode(entries)]
         return content
     }
 
@@ -230,7 +232,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             await MainActor.run { onPause?(presets[0].until) }
             return
         case Self.snoozeAllHour:
-            await MainActor.run { onSnoozeAll?(presets[0].until) }
+            let items = NotificationItem.decode(info[NotificationItem.userInfoKey])
+            await MainActor.run { onSnoozeAll?(items, presets[0].until) }
             return
         case Self.openLink:
             if let link = Alert.web(info["link"] as? String) { await MainActor.run { _ = NSWorkspace.shared.open(link) } }

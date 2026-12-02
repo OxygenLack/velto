@@ -264,6 +264,17 @@ final class Monitor: ObservableObject {
         save()
     }
 
+    /// Snoozes exactly these alerts, one by one: the alerts a summary notification was about.
+    func snooze(_ items: [NotificationItem], until: Date) {
+        guard !items.isEmpty else { return }
+        for item in items {
+            config.mutes.removeAll { $0.sourceID == item.sourceID && $0.alertID == item.alertID }
+            config.mutes.append(Mute(sourceID: item.sourceID, alertName: item.name, alertID: item.alertID, until: until))
+        }
+        applyMutes()
+        save()
+    }
+
     /// One-off do-not-disturb. Nil resumes. Counts and the menu keep updating.
     func pauseNotifications(until: Date?) {
         config.notificationsPausedUntil = until

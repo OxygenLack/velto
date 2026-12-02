@@ -29,6 +29,25 @@ import Testing
         #expect(Parse.bool("ON") == true && Parse.bool("no") == false && Parse.bool("maybe") == nil)
     }
 
+    @Test("The secret prompt reads a line of any length (#119)") func secretLine() throws {
+        func line(_ input: [UInt8]) -> String? {
+            var fds: [Int32] = [0, 0]
+            guard pipe(&fds) == 0 else { return "pipe failed" }
+            defer { close(fds[0]) }
+            input.withUnsafeBytes { _ = write(fds[1], $0.baseAddress, input.count) }
+            close(fds[1])
+            return SecretInput.readLine(fds[0])
+        }
+        let token = String(repeating: "abcdefghij", count: 30)
+        #expect(line(Array((token + "\n").utf8)) == token, "300 characters, none cut off")
+        #expect(line(Array((token + "\rignored").utf8)) == token, "a carriage return ends the line")
+        #expect(line(Array("tokem".utf8) + [0x7F] + Array("n\n".utf8)) == "token", "backspace")
+        #expect(line(Array("ab".utf8) + [0xC3, 0xA4, 0x7F] + Array("c\n".utf8)) == "abc", "backspace removes a whole character")
+        #expect(line(Array("wrong".utf8) + [0x15] + Array("right\n".utf8)) == "right", "ctrl-U clears")
+        #expect(line(Array("no newline".utf8)) == "no newline", "EOF ends the line")
+        #expect(line([]) == nil && line([0x04]) == nil, "nothing typed")
+    }
+
     @Test("Matchers from the command line") func matchers() {
         func text(_ input: String) -> String? { LabelMatcher(parsing: input)?.text }
         #expect(text(#"instance="db-02""#) == #"instance="db-02""#)

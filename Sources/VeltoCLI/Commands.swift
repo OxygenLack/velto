@@ -278,12 +278,38 @@ func sourceCommand() {
     }
 }
 
+/// The terminal settings to put back when Ctrl-C ends the hidden prompt; a C signal handler can't capture.
+private var terminalBeforePrompt = termios()
+
+/// Reads a line from the terminal without echo and without a length limit (getpass(3) stops at 128).
+/// The terminal settings are restored on every path, Ctrl-C included.
+func readHidden(_ prompt: String) -> String? {
+    guard tcgetattr(STDIN_FILENO, &terminalBeforePrompt) == 0 else { return nil }
+    var hidden = terminalBeforePrompt
+    hidden.c_lflag &= ~tcflag_t(ECHO | ICANON)
+    withUnsafeMutableBytes(of: &hidden.c_cc) { cc in cc[Int(VMIN)] = 1; cc[Int(VTIME)] = 0 }
+    let restore: @convention(c) (Int32) -> Void = { signal in
+        tcsetattr(STDIN_FILENO, TCSAFLUSH, &terminalBeforePrompt)
+        FileHandle.standardError.write(Data("\n".utf8))
+        Darwin.signal(signal, SIG_DFL)
+        raise(signal)
+    }
+    let previous = (signal(SIGINT, restore), signal(SIGTERM, restore), signal(SIGHUP, restore))
+    FileHandle.standardError.write(Data(prompt.utf8))
+    tcsetattr(STDIN_FILENO, TCSAFLUSH, &hidden)
+    let line = SecretInput.readLine(STDIN_FILENO)
+    tcsetattr(STDIN_FILENO, TCSAFLUSH, &terminalBeforePrompt)
+    signal(SIGINT, previous.0); signal(SIGTERM, previous.1); signal(SIGHUP, previous.2)
+    FileHandle.standardError.write(Data("\n".utf8))
+    return line
+}
+
 /// From stdin, never from an argument: arguments end up in shell history and `ps`.
 func readSecret() -> String {
     let value: String
     if isatty(STDIN_FILENO) == 1 {
-        guard let typed = getpass("Secret (input hidden): ") else { fail("no secret read") }
-        value = String(cString: typed)
+        guard let typed = readHidden("Secret (input hidden): ") else { fail("no secret read") }
+        value = typed
     } else {
         value = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
     }

@@ -165,3 +165,28 @@ extension LabelMatcher {
         guard isValid else { return nil }
     }
 }
+
+/// The secret prompt of `velto source secret`. Not getpass(3): it silently cuts input at 128 characters,
+/// shorter than many tokens.
+public enum SecretInput {
+    /// One line from `fd` with no length limit: up to a newline, a carriage return or EOF, without the line
+    /// end. The prompt turns the terminal's line editing off (it caps a line at 1024 bytes), so Backspace and
+    /// Ctrl-U are handled here. Nil on EOF or Ctrl-D before any input.
+    public static func readLine(_ fd: Int32) -> String? {
+        var bytes: [UInt8] = []
+        var byte: UInt8 = 0
+        while true {
+            let count = read(fd, &byte, 1)
+            if count < 0, errno == EINTR { continue }
+            guard count == 1 else { return bytes.isEmpty ? nil : String(decoding: bytes, as: UTF8.self) }
+            switch byte {
+            case 0x0A, 0x0D: return String(decoding: bytes, as: UTF8.self)
+            // Backspace: the last character, with every byte of it.
+            case 0x7F, 0x08: while let last = bytes.popLast(), last & 0xC0 == 0x80 {}
+            case 0x15: bytes.removeAll()
+            case 0x04 where bytes.isEmpty: return nil
+            default: bytes.append(byte)
+            }
+        }
+    }
+}

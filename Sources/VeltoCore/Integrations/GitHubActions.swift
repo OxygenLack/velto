@@ -66,13 +66,39 @@ public struct GitHubActions: RepoHost {
                 try Self.defaultBranch(try await get(base + "/repos/\(path)"))
             }
         }
-        let runs = try await get(base + "/repos/\(path)/actions/runs?branch=\(CIRepo.encode(branch))&status=completed&exclude_pull_requests=true&per_page=50")
+        let filter = "branch=\(CIRepo.encode(branch))&status=completed&exclude_pull_requests=true"
+        var runs = try Self.runs(try await get(base + "/repos/\(path)/actions/runs?\(filter)&per_page=\(pageSize)"))
+        if runs.count >= pageSize {
+            // A busy branch: a workflow whose newest run is older than this page (a nightly, a release) is
+            // read on its own, so its failure doesn't age out.
+            let decided = Set(runs.filter { !ignored.contains($0.conclusion ?? "") }.map(\.workflow_id))
+            let workflows = try Self.activeWorkflows(try await get(base + "/repos/\(path)/actions/workflows?per_page=100"))
+            for id in workflows.filter({ !decided.contains($0) }).prefix(workflowLimit) {
+                runs += try Self.runs(try await get(base + "/repos/\(path)/actions/workflows/\(id)/runs?\(filter)&per_page=5"))
+            }
+        }
         if let pinned {
             // The branch route takes the name with its slashes, like the web UI.
             let name = pinned.split(separator: "/", omittingEmptySubsequences: false).map { CIRepo.encode(String($0)) }.joined(separator: "/")
             try await CI.verify(branch: pinned, source: source, path: path) { _ = try await get(base + "/repos/\(path)/branches/\(name)") }
         }
-        return try Self.alerts(runsJSON: runs, repo: path, branch: branch)
+        return Self.alerts(runs: runs, repo: path, branch: branch)
+    }
+
+    /// Completed runs read in one request; a full page means older workflows may be cut off.
+    static let pageSize = 100
+    /// Workflows read one by one when the page is full, at most.
+    static let workflowLimit = 10
+    static let ignored: Set<String> = ["cancelled", "skipped", "neutral"]
+
+    /// Ids of the workflows that can still run (not disabled).
+    static func activeWorkflows(_ data: Data) throws -> [Int] {
+        struct Workflows: Decodable {
+            struct Workflow: Decodable { let id: Int; let state: String? }
+            let workflows: [Workflow]
+        }
+        guard let list = try? JSONDecoder().decode(Workflows.self, from: data) else { throw FetchError.unexpectedResponse }
+        return list.workflows.filter { $0.state == nil || $0.state == "active" }.map(\.id)
     }
 
     public func repositories(_ source: Source, credentials: Credentials) async throws -> [RepoChoice] {
@@ -98,7 +124,7 @@ public struct GitHubActions: RepoHost {
         return repos.map { RepoChoice(path: $0.full_name, activity: $0.pushed_at.flatMap(AlertParser.parseDate)) }
     }
 
-    private struct Runs: Decodable {
+    struct Runs: Decodable {
         struct Run: Decodable {
             struct Commit: Decodable { let message: String? }
             struct Actor: Decodable { let login: String? }
@@ -116,9 +142,16 @@ public struct GitHubActions: RepoHost {
 
     /// Per workflow, the newest run that wasn't cancelled, skipped or neutral decides.
     public static func alerts(runsJSON: Data, repo: String, branch: String) throws -> [Alert] {
-        guard let runs = try? JSONDecoder().decode(Runs.self, from: runsJSON) else { throw FetchError.unexpectedResponse }
-        let ignored: Set<String> = ["cancelled", "skipped", "neutral"]
-        let newestFirst = runs.workflow_runs.sorted {
+        alerts(runs: try runs(runsJSON), repo: repo, branch: branch)
+    }
+
+    static func runs(_ data: Data) throws -> [Runs.Run] {
+        guard let runs = try? JSONDecoder().decode(Runs.self, from: data) else { throw FetchError.unexpectedResponse }
+        return runs.workflow_runs
+    }
+
+    static func alerts(runs: [Runs.Run], repo: String, branch: String) -> [Alert] {
+        let newestFirst = runs.sorted {
             ($0.created_at.flatMap(AlertParser.parseDate) ?? .distantPast) > ($1.created_at.flatMap(AlertParser.parseDate) ?? .distantPast)
         }
         var decided = Set<Int>()

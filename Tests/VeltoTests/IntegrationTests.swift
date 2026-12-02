@@ -423,6 +423,33 @@ extension IntegrationTests {
         #expect(lookups == 1, "an existing branch is looked up once")
     }
 
+    @Test("A failed workflow older than the newest 100 runs still alerts (#10)") func ciBusyBranch() async throws {
+        let source = Source(kind: .githubActions, url: "https://api.github.com", repos: ["o/r@main"])
+        let busy = (0..<100).map { #"{"name":"CI","workflow_id":1,"conclusion":"success","created_at":"2027-01-15T07:\#(String(format: "%02d", $0 % 60)):00Z"}"# }
+        var requested: [String] = []
+        let alerts = try await GitHubActions.check(source, base: "https://api.github.com", path: "o/r", pinned: "main") { url in
+            requested.append(url)
+            if url.contains("/actions/runs?") { return Data(#"{"workflow_runs":[\#(busy.joined(separator: ","))]}"#.utf8) }
+            if url.contains("/actions/workflows?") {
+                return Data(#"{"workflows":[{"id":1,"state":"active"},{"id":2,"state":"active"},{"id":3,"state":"disabled_manually"}]}"#.utf8)
+            }
+            if url.contains("/actions/workflows/2/runs?") {
+                return Data(#"{"workflow_runs":[{"name":"Nightly","workflow_id":2,"conclusion":"failure","created_at":"2027-01-10T03:00:00Z"}]}"#.utf8)
+            }
+            return Data("{}".utf8)
+        }
+        #expect(alerts.map(\.name) == ["Nightly"], "the nightly failure outside the first page alerts: \(alerts.map(\.name))")
+        #expect(requested.contains { $0.contains("/actions/runs?") && $0.hasSuffix("per_page=100") }, "first page is 100 runs")
+        #expect(!requested.contains { $0.contains("/workflows/1/runs") || $0.contains("/workflows/3/runs") }, "decided and disabled workflows are not read")
+
+        requested = []
+        _ = try await GitHubActions.check(source, base: "https://api.github.com", path: "o/r", pinned: "main") { url in
+            requested.append(url)
+            return Data(#"{"workflow_runs":[]}"#.utf8)
+        }
+        #expect(!requested.contains { $0.contains("/actions/workflows") }, "a page that isn't full needs no workflow list")
+    }
+
     /// Reaches real hosts on the internet, so it only runs with `VELTO_NET=1 swift test`.
     @Test("Live probes and status page presets", .enabled(if: ProcessInfo.processInfo.environment["VELTO_NET"] != nil))
     func network() async {

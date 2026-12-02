@@ -8,6 +8,8 @@
 
 Allow Velto notifications in macOS System Settings if you want to be notified when an alert starts firing. Velto imports sources from `~/.config/pulse/config.toml` on first launch if you previously used Pulse.
 
+To import later, use **Settings → Pulse → Import**. The import carries over Mimir Alertmanager tenants, command sources, availability checks, badge counting and Explore settings. Sources with a source command or an availability command arrive switched off. Review the commands in the source editor before enabling them. Settings lists any options the import could not carry over.
+
 ## Sources
 
 | Type | Endpoint Velto reads |

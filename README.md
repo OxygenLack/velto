@@ -60,6 +60,8 @@ Update with `brew upgrade --cask varell-co/velto/velto`, or download the ZIP fro
 
 Velto polls the endpoints you configure, caches alert data on your Mac, and stores source tokens and passwords in macOS Keychain. See the [supported endpoints and authentication options](docs/USAGE.md#sources).
 
+Moving from Pulse? Velto imports your sources, including Mimir Alertmanager and command sources. Review the import notes in Settings before enabling sources that run a command. [Import details](docs/USAGE.md)
+
 <p align="center">
   <a href="docs/USAGE.md">Usage &amp; troubleshooting</a> &nbsp; · &nbsp;
   <a href="docs/DEVELOPMENT.md">Development</a> &nbsp; · &nbsp;

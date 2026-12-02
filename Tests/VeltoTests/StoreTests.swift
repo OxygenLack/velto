@@ -78,7 +78,102 @@ extension VeltoHome {
             let secured = result.config.sources[1]
             #expect(secured.auth == .bearer && result.secrets[secured.id] == "s3cret" && secured.skipTLSVerify, "inline token goes to secrets")
             #expect(result.config.sources[2].auth == .command && result.config.sources[2].tokenCommand.hasPrefix("az account"), "token command")
-            #expect(result.notes.count == 1 && result.notes[0].contains("tickets"), "unsupported kind is reported")
+            #expect(result.notes == [
+                "Pulse: statusbar_mode was not imported",
+                "Skipped tickets: type \"service_now\" is not supported yet",
+            ])
+        }
+
+        @Test("Pulse imports seven sources and names each setting left behind") func pulseForkImport() throws {
+            let result = PulseImport(toml: #"""
+            interval_secs = 60
+            statusbar_mode = "simple"
+
+            [[sources]]
+            name = "Prometheus"
+            kind = "prometheus"
+            url = "https://prometheus.example.com"
+            statusbar_min_severity = ""
+
+            [[sources]]
+            name = "Work alerts"
+            kind = "mimir-alertmanager"
+            url = "https://mimir.example.com"
+            org_id = "work"
+            availability_command = "vpn state | grep -q Connected"
+            unavailable_label = "work VPN"
+            statusbar_min_severity = "warning"
+            explore_url = "https://grafana.example.com"
+            explore_datasource = "mimir-uid"
+            query_base_url = "https://prometheus.example.com"
+            collapse = true
+
+            [[sources]]
+            name = "Tickets"
+            kind = "command"
+            command = "~/.config/pulse/bin/tickets.sh"
+            count_in_statusbar = false
+            group = "Queues"
+
+            [[sources]]
+            name = "Incidents"
+            kind = "command"
+            command = "incidents --count"
+            count_in_statusbar = true
+            statusbar_min_severity = "critical"
+
+            [[sources]]
+            name = "Reviews"
+            kind = "command"
+            command = 'reviews --label "#release"' # keep the hash within the command
+
+            [[source]]
+            name = "Requests"
+            kind = "command"
+            command = "requests --open"
+            availability_command = "requests --ready"
+
+            [[sources]]
+            name = "Backlog"
+            kind = "command"
+            command = "backlog --count"
+            statusbar_min_severity = "paused"
+
+            [menu]
+            hidden = ["backlog"]
+            """#)
+            let sources = result.config.sources
+            try #require(sources.count == 7)
+            #expect(result.config.refreshSeconds == 60)
+            #expect(sources.map(\.kind) == [.prometheus, .alertmanager, .command, .command, .command, .command, .command])
+            #expect(sources.map(\.enabled) == [true, false, false, false, false, false, false])
+            #expect(sources.map(\.countInMenuBar) == [true, true, false, true, true, true, true])
+            #expect(sources.map(\.menuBarMinSeverity) == [nil, .warning, nil, .critical, nil, nil, nil])
+            #expect(sources.dropFirst(2).map(\.command) == [
+                "~/.config/pulse/bin/tickets.sh", "incidents --count", "reviews --label \"#release\"",
+                "requests --open", "backlog --count",
+            ])
+            let alerts = sources[1]
+            #expect(alerts.url == "https://mimir.example.com" && alerts.orgID == "work")
+            #expect(alerts.requires == .command(run: "vpn state | grep -q Connected", label: "work VPN"))
+            #expect(alerts.exploreURL == "https://grafana.example.com" && alerts.exploreDatasource == "mimir-uid")
+            #expect(alerts.generatorBaseURL == "https://prometheus.example.com")
+            #expect(sources[5].requires == .command(run: "requests --ready"))
+            #expect(result.secrets.isEmpty)
+            #expect(result.notes == [
+                "[menu]: hidden was not imported",
+                "Pulse: statusbar_mode was not imported",
+                "Work alerts: enable to run vpn state | grep -q Connected",
+                "Work alerts: collapse was not imported",
+                "Tickets: enable to run ~/.config/pulse/bin/tickets.sh",
+                "Tickets: group was not imported",
+                "Incidents: enable to run incidents --count",
+                "Reviews: enable to run reviews --label \"#release\"",
+                "Requests: enable to run requests --open",
+                "Requests: enable to run requests --ready",
+                "Backlog: enable to run backlog --count",
+                "Backlog: statusbar_min_severity was not imported",
+            ])
         }
 
         @Test("Owner, runbook and dashboard context") func context() throws {

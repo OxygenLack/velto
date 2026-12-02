@@ -132,15 +132,15 @@ Dependencies: None
 Dependencies: Phases 1 to 4
 
 **Tasks**:
-- [ ] Map `mimir-alertmanager` to `alertmanager` plus `orgID`
-- [ ] Map `command`, `availability_command` + `unavailable_label`, `count_in_statusbar`, `statusbar_min_severity`, `explore_url`, `explore_datasource`, `query_base_url`
-- [ ] Imported `command` sources and availability commands arrive disabled, with a note "enable to run <command>"
-- [ ] Add a note for every key without an equivalent (`collapse`, `group`, others)
-- [ ] Tests: a fixture with all seven sources from the issue's example, asserting mapped fields and the exact notes
+- [x] Map `mimir-alertmanager` to `alertmanager` plus `orgID`
+- [x] Map `command`, `availability_command` + `unavailable_label`, `count_in_statusbar`, `statusbar_min_severity`, `explore_url`, `explore_datasource`, `query_base_url`
+- [x] Imported `command` sources and availability commands arrive disabled, with a note "enable to run <command>"
+- [x] Add a note for every key without an equivalent (`collapse`, `group`, others)
+- [x] Tests: an approved synthetic seven-source fixture based on the issue's examples, asserting mapped fields and exact notes
 
 **Automated Verification**:
-- [ ] `swift build` passes
-- [ ] `swift test` passes
+- [x] `swift build` passes
+- [x] `swift test` passes
 
 ## Implementation Notes
 
@@ -157,6 +157,7 @@ During implementation, document user feedback, problems, and decisions here.
 - Phase 4: the builder is `Source.alertLink(_:)` in core. `Fetcher.fetch` applies it to every fetched alert's `url` when the source has an Explore URL or a base URL, so the menu, main window, notifications, `velto alerts` (an `explore:` line) and xbar (row link plus an `--Explore` item) open the same link without the CLI reading config. A link that resolves to nothing keeps the raw value, which is never clickable; the row then falls back to the source's dashboard link, as before. The settings apply to Alertmanager and Grafana sources only (the kinds that parse `generatorURL`); `normalized()` clears them elsewhere. Changing them keeps cached alerts; new links arrive with the next check. In the panes JSON the pane `datasource` is the UID and the query `datasource` is `{type: prometheus, uid}`, as Grafana writes it. CLI: `--explore-url`, `--explore-datasource`, `--generator-base-url`. No issue is closed by Phase 4 alone.
 
 - Phase 4: the builder reads the expression from the query before the fragment. Explore and generator base URLs must be HTTP(S) roots with no query or fragment. Verified with `swift build` and `swift test`.
+- Phase 5: #1 gives snippets and describes seven sources. The approved synthetic fixture combines a Prometheus source, a Mimir Alertmanager source and five command sources. Pulse import lists unused keys by source or section and starts command sources and command-gated sources switched off. Re-import matches command sources by name and command because they have no URL. No issue is closed by Phase 5 alone.
 
 ## References
 

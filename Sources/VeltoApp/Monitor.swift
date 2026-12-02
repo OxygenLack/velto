@@ -355,7 +355,14 @@ final class Monitor: ObservableObject {
         let result = PulseImport(toml: text)
         for (id, secret) in result.secrets { persist("Keychain") { try Secrets.write(secret, for: id) } }
         let existing = Set(config.sources.map { $0.url + $0.orgID })
-        let added = result.config.sources.filter { !existing.contains($0.url + $0.orgID) }
+        let added = result.config.sources.filter { source in
+            if source.kind == .command {
+                return !config.sources.contains {
+                    $0.kind == .command && $0.name == source.name && $0.command == source.command
+                }
+            }
+            return !existing.contains(source.url + source.orgID)
+        }
         if config.sources.isEmpty { config.refreshSeconds = result.config.refreshSeconds }
         config.sources += added
         importNotes = ["Imported \(Format.count(added.count, "source")) from Pulse."] + result.notes

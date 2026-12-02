@@ -162,55 +162,118 @@ public struct PulseImport {
     public init(toml: String) {
         var tables: [[String: String]] = []
         var top: [String: String] = [:]
-        var inSourceTable = false
+        var section: String?
         for raw in toml.components(separatedBy: .newlines) {
             let line = Self.stripComment(raw).trimmingCharacters(in: .whitespaces)
             if line.isEmpty { continue }
             if line.hasPrefix("[") {
-                inSourceTable = line == "[[sources]]" || line == "[[source]]"
-                if inSourceTable { tables.append([:]) }
+                section = line
+                if line == "[[sources]]" || line == "[[source]]" { tables.append([:]) }
                 continue
             }
             guard let eq = line.firstIndex(of: "=") else { continue }
             let key = line[..<eq].trimmingCharacters(in: .whitespaces)
             let value = Self.unquote(line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces))
-            if inSourceTable { tables[tables.count - 1][key] = value } else if tables.isEmpty { top[key] = value }
+            if section == "[[sources]]" || section == "[[source]]" {
+                tables[tables.count - 1][key] = value
+            } else if let section {
+                notes.append("\(section): \(key) was not imported")
+            } else {
+                top[key] = value
+            }
         }
 
         if let interval = top["interval_secs"].flatMap(Int.init) {
-            config.refreshSeconds = Config.refreshChoices.min { abs($0 - interval) < abs($1 - interval) } ?? 30
+            top.removeValue(forKey: "interval_secs")
+            let bounded = min(max(interval, 0), Config.refreshChoices.last ?? 30)
+            config.refreshSeconds = Config.refreshChoices.min {
+                abs($0 - bounded) < abs($1 - bounded)
+            } ?? 30
         }
-        for table in tables {
-            let name = table["name"] ?? "source"
-            guard let kind = table["kind"].flatMap(SourceKind.init(rawValue:)) else {
-                notes.append("Skipped \(name): type \"\(table["kind"] ?? "?")\" is not supported yet")
+        for key in top.keys.sorted() { notes.append("Pulse: \(key) was not imported") }
+
+        for var table in tables {
+            let name = table.removeValue(forKey: "name") ?? "source"
+            let type = table.removeValue(forKey: "kind")
+            let mappedKind = type == "mimir-alertmanager" ? .alertmanager : type.flatMap(SourceKind.init(rawValue:))
+            guard let kind = mappedKind else {
+                notes.append("Skipped \(name): type \"\(type ?? "?")\" is not supported yet")
                 continue
             }
-            var source = Source(name: name, kind: kind, url: table["url"] ?? "", orgID: table["org_id"] ?? "",
-                                skipTLSVerify: table["insecure_skip_tls_verify"] == "true")
+            var source = Source(name: name, kind: kind, url: table.removeValue(forKey: "url") ?? "",
+                                orgID: table.removeValue(forKey: "org_id") ?? "")
+            if let skipTLS = table["insecure_skip_tls_verify"].flatMap(Bool.init) {
+                source.skipTLSVerify = skipTLS
+                table.removeValue(forKey: "insecure_skip_tls_verify")
+            }
             if let token = table["bearer_token"], !token.isEmpty {
                 source.auth = .bearer
                 secrets[source.id] = token
+                table.removeValue(forKey: "bearer_token")
             } else if let command = table["token_command"], !command.isEmpty {
                 source.auth = .command
                 source.tokenCommand = command
+                table.removeValue(forKey: "token_command")
             } else if let user = table["username"], !user.isEmpty {
                 source.auth = .basic
                 source.username = user
-                if let password = table["password"] { secrets[source.id] = password }
+                table.removeValue(forKey: "username")
+                if let password = table.removeValue(forKey: "password") { secrets[source.id] = password }
             }
-            for key in ["bearer_token_env", "username_env", "password_env"] where table[key] != nil {
+            for key in ["bearer_token_env", "username_env", "password_env"] where table.removeValue(forKey: key) != nil {
                 notes.append("\(name): \(key) can't be read by a menu bar app; add the secret in Settings")
             }
+
+            if kind == .command {
+                source.enabled = false
+                source.command = table.removeValue(forKey: "command") ?? ""
+                if !source.command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    notes.append("\(name): enable to run \(source.command)")
+                }
+            }
+            if let command = table["availability_command"], !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                table.removeValue(forKey: "availability_command")
+                source.requires = .command(run: command, label: table.removeValue(forKey: "unavailable_label"))
+                source.enabled = false
+                notes.append("\(name): enable to run \(command)")
+            }
+            if let count = table["count_in_statusbar"].flatMap(Bool.init) {
+                source.countInMenuBar = count
+                table.removeValue(forKey: "count_in_statusbar")
+            }
+            if let minimum = table["statusbar_min_severity"] {
+                if minimum.isEmpty {
+                    table.removeValue(forKey: "statusbar_min_severity")
+                } else if let severity = Severity(rawValue: minimum), severity != .none {
+                    source.menuBarMinSeverity = severity
+                    table.removeValue(forKey: "statusbar_min_severity")
+                }
+            }
+            if kind.supportsExploreLinks {
+                source.exploreURL = table.removeValue(forKey: "explore_url") ?? ""
+                source.exploreDatasource = table.removeValue(forKey: "explore_datasource") ?? ""
+                source.generatorBaseURL = table.removeValue(forKey: "query_base_url") ?? ""
+            }
+            for key in table.keys.sorted() { notes.append("\(name): \(key) was not imported") }
             config.sources.append(source)
         }
     }
 
     private static func stripComment(_ line: String) -> String {
-        var inString = false
-        for (i, ch) in line.enumerated() {
-            if ch == "\"" { inString.toggle() }
-            if ch == "#", !inString { return String(line.prefix(i)) }
+        var quote: Character?
+        var escaped = false
+        for i in line.indices {
+            let ch = line[i]
+            if escaped {
+                escaped = false
+            } else if let delimiter = quote {
+                if ch == delimiter { quote = nil }
+                if delimiter == "\"", ch == "\\" { escaped = true }
+            } else if ch == "\"" || ch == "'" {
+                quote = ch
+            } else if ch == "#" {
+                return String(line[..<i])
+            }
         }
         return line
     }

@@ -507,13 +507,6 @@ func applySourceOptions(_ source: inout Source) {
 
 // MARK: Settings
 
-let preferenceKeys: [(key: String, preference: Control.Preference, defaultsKey: String, fallback: Bool)] = [
-    ("notifications", .notifications, "notifyNewAlerts", true),
-    ("menu-bar-count", .menuBarCount, "menuBarCount", true),
-    ("global-shortcut", .globalShortcut, "globalShortcut", false),
-    ("launch-at-login", .launchAtLogin, "", false),
-]
-
 func settingsCommand() {
     let sub = positional()
     if sub == "set" { settingsSet(); return }
@@ -533,8 +526,8 @@ func settingsCommand() {
         ("quiet-critical", config.quietHours.map { $0.allowCritical ? "on" : "off" } ?? "on"),
         ("paused-until", config.notificationsPausedUntil.flatMap { $0 > Date() ? Export.date($0) : nil } ?? "off"),
     ]
-    for item in preferenceKeys where !item.defaultsKey.isEmpty {
-        rows.append((item.key, (defaults?.object(forKey: item.defaultsKey) as? Bool ?? item.fallback) ? "on" : "off"))
+    for preference in Control.Preference.allCases {
+        rows.append((preference.key, (defaults?.object(forKey: preference.defaultsKey) as? Bool ?? preference.fallback) ? "on" : "off"))
     }
     if json {
         print(String(decoding: (try? Store.encoder.encode(Dictionary(uniqueKeysWithValues: rows))) ?? Data(), as: UTF8.self))
@@ -549,8 +542,8 @@ func settingsSet() {
     let key = required("setting")
     let value = required("value")
     done()
-    if let item = preferenceKeys.first(where: { $0.key == key }) {
-        _ = send(.preference(item.preference, onOff(value, key)))
+    if let preference = Control.Preference.allCases.first(where: { $0.key == key }) {
+        _ = send(.preference(preference, onOff(value, key)))
         print("\(key) \(Parse.bool(value)! ? "on" : "off")")
         return
     }

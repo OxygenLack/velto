@@ -1,7 +1,7 @@
 import Foundation
 
 /// The brand's canonical states. Order of precedence is in `Status.init`.
-public enum Health: String, Codable, Sendable {
+public enum Health: String, Codable, CaseIterable, Sendable {
     /// No snapshot on disk: the app has never run, or the file is unreadable.
     case unavailable
     /// The app runs but no source is configured.

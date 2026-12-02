@@ -7,6 +7,28 @@ public enum Control {
     /// App preferences kept in UserDefaults rather than the config, because they are about this Mac's UI.
     public enum Preference: String, Codable, CaseIterable, Sendable {
         case notifications, menuBarCount, globalShortcut, launchAtLogin
+
+        /// The name in `velto settings`.
+        public var key: String {
+            switch self {
+            case .notifications: "notifications"
+            case .menuBarCount: "menu-bar-count"
+            case .globalShortcut: "global-shortcut"
+            case .launchAtLogin: "launch-at-login"
+            }
+        }
+
+        /// Where the app keeps the value. Launch at login lives in SMAppService, which the CLI can't ask about
+        /// the app, so the app copies it here whenever it reads it.
+        public var defaultsKey: String {
+            switch self {
+            case .notifications: "notifyNewAlerts"
+            case .menuBarCount, .globalShortcut, .launchAtLogin: rawValue
+            }
+        }
+
+        /// The value before the user changed it.
+        public var fallback: Bool { self == .notifications || self == .menuBarCount }
     }
 
     public enum Command: Codable, Sendable {

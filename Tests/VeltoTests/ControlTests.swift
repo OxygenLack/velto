@@ -40,6 +40,23 @@ import Testing
         for bad in ["instance", "=db", #"x=~"db-(""#] { #expect(LabelMatcher(parsing: bad) == nil, "\(bad)") }
     }
 
+    @Test("#39: velto settings lists every preference, launch at login too") func preferences() {
+        let keys = Control.Preference.allCases.map(\.key)
+        #expect(keys == ["notifications", "menu-bar-count", "global-shortcut", "launch-at-login"])
+        let stored = Control.Preference.allCases.map(\.defaultsKey)
+        // The keys the app writes (Notifier.enabledKey, AppDelegate.menuBarCountKey, HotKey.enabledKey, LoginItem).
+        #expect(stored == ["notifyNewAlerts", "menuBarCount", "globalShortcut", "launchAtLogin"])
+        #expect(Control.Preference.allCases.filter(\.fallback) == [.notifications, .menuBarCount])
+    }
+
+    @Test("#39: USAGE.md names every Waybar class") func waybarClasses() throws {
+        let usage = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("docs/USAGE.md")
+        let text = try String(contentsOf: usage, encoding: .utf8)
+        let line = try #require(text.split(separator: "\n").first { $0.contains("--format waybar") })
+        for health in Health.allCases { #expect(line.contains("`\(health.rawValue)`"), "\(health.rawValue)") }
+    }
+
     @Test("Requests survive the trip") func roundTrip() throws {
         var alert = Alert(id: "a1", name: "HostDown", severity: .critical)
         alert.labels = ["instance": "web-01"]

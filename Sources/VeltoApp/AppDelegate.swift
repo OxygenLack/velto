@@ -56,6 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // Moving Velto.app breaks a Claude Code status line that runs its old CLI path: follow the move.
         let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/velto").path
         if FileManager.default.isExecutableFile(atPath: helper) { _ = try? ClaudeSettings.repairMoved(veltoPath: helper) }
+        _ = LoginItem.isEnabled  // refreshes the copy `velto settings` shows
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.image = Theme.menuBarColorImage

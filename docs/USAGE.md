@@ -270,6 +270,7 @@ velto alerts --severity critical  # only critical
 velto alerts --env prod           # only alerts labeled env, environment, cluster or tenant = prod
 velto alerts --group              # fold same-name alerts: "DiskSpaceLow ×3  postgres-02, -03, -04"
 velto status                      # "3 firing", "All clear", "2 firing · 1 offline" …
+velto status --format plain       # just the firing count, e.g. "3", for scripts
 velto checks                      # pinned queries, target health and probes (also --source, --json)
 velto history --since 7d          # what fired and resolved, newest first (also --source, --format csv|json)
 velto refresh                     # ask the app to check now, then show the result
@@ -358,7 +359,7 @@ exec /opt/homebrew/bin/velto status --format xbar
 
 ### Waybar
 
-`velto status --format waybar` prints Waybar's JSON with `text`, `tooltip` and a `class` per state (`healthy`, `firing`, `unverified`, `partial`, `stale`, `offline`). `unverified` means nothing is firing but a check returned no data. The CLI is macOS-only for now.
+`velto status --format waybar` prints Waybar's JSON with `text`, `tooltip` and a `class` per state: `healthy`, `firing`, `unverified`, `partial`, `stale`, `offline`, `paused`, `loading`, `unconfigured` or `unavailable`. `unverified` means nothing is firing but a check returned no data; `paused` that every source waits for its network condition; `loading` that no source has been checked yet; `unconfigured` that there are no sources; `unavailable` that the app hasn't written a status yet. The CLI is macOS-only for now.
 
 ## How it works
 
